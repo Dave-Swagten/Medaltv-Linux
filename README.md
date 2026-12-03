@@ -15,10 +15,12 @@ update feed, runs its app code on Linux Electron of the same version, and swaps 
 Windows-only parts for Linux ones. **This repo contains none of Medal's files**; everything of
 Medal's is downloaded from Medal on your machine.
 
-What works: signing in, your library, editing, uploading, and **recording clips with Medal's clip hotkey**, using
+What works: signing in, your library, editing, uploading, the tray, and **recording clips like on Windows**: Medal's
+clip hotkey, its quality settings and clip sound, and the Steam game you're playing, with
 [gpu-screen-recorder](https://git.dec05eba.com/gpu-screen-recorder/about/) in place of Medal's Windows recorder.
-What doesn't (yet): the in-game overlay, detecting games that don't come from Steam (their clips go under Screen
-Recording), long recordings and screenshots.
+What doesn't (yet): Medal's in-game overlay (a desktop notification says a clip was saved instead), detecting games
+not from Steam (their clips go under Screen Recording), long recordings, bookmarks, screenshots and mouse-button
+hotkeys.
 
 ## Install
 
@@ -45,52 +47,55 @@ either has a new version. Medal's own updater is turned off. Run `./install.sh` 
 
 ## Recording clips
 
-Medal records like on Windows: set it up in Medal's settings and press the clip hotkey (F8 saves the last 30
-seconds by default). `recorder.js` stands in for Medal's Windows recorder: Medal starts it, it keeps
-gpu-screen-recorder recording in the background, and each clip goes straight into your library, saved in
-`~/Videos/Medal/Clips/Screen Recording`.
+Set it up in Medal's settings and press the clip hotkey: F8 saves the last 30 seconds. `recorder.js` stands in for
+Medal's Windows recorder: Medal starts it, it keeps gpu-screen-recorder recording in the background, and each clip
+goes straight into your library, saved in `~/Videos/Medal/Clips/Screen Recording`. Medal's clip sound plays when you
+press the hotkey, and a desktop notification says when the clip is saved (Notifications › Enable Desktop
+Notifications).
 
 While a Steam game runs (native or through Proton), Medal shows it as the game you're playing and files your clips
 under it. The game is found by the `SteamAppId` its processes carry, named from your Steam library, and matched to
 Medal's games the way Medal matches imported clips.
 
-- **Capture Hotkeys**: set clip hotkeys and lengths as on Windows; click a hotkey and press the new keys. Mouse
-  buttons don't work yet. Long recording, bookmark and screenshot hotkeys and Voice Clipping are hidden (here and in
-  the top bar), as are the Video Overlays, Auto Clipping, Custom Game Settings and Overlay pages: the Linux recorder
-  can't do those.
-- **Recorder Settings**: Manual capture or Recording off. Medal's other options there (recording whole game
-  sessions, game switching, screenshots, game detection) need its Windows recorder and are hidden.
-- **Quality**: Medal's presets and custom resolution, frame rate and bitrate, Video Encoder (GPU or CPU) and the
-  codecs gpu-screen-recorder supports on your GPU. Under them, gpu-screen-recorder's own options: constant bitrate
-  or constant quality, color range and audio codec (saved in `~/.config/medaltv-linux/recorder.json`). The first
-  time, these are set to gpu-screen-recorder's own defaults: your first monitor at its resolution, 60 fps, a
-  constant 40 Mbps, H264 and Opus (Medal's are 720p and 10 Mbps). A resolution as tall as the monitor records it as
-  it is.
-- **Screen Recording**: Monitor Selection picks the monitor (the first one if none is picked). The options for
-  starting screen recording and switching to game capture are hidden: it always records the monitor.
+The first time, the recorder sets Medal up with gpu-screen-recorder's own defaults: your first monitor at its own
+resolution, 60 fps, a constant 40 Mbps, H264 and Opus (Medal's are 720p and 10 Mbps), and Uploads to **Never**, so
+clips stay on your PC until you upload them. Change any of it in Medal afterwards.
+
+What each settings page does on Linux:
+
+- **Capture Hotkeys**: clip hotkeys and their lengths; click one and press the new keys. On Wayland they go through
+  your desktop's global shortcuts (the GlobalShortcuts portal: KDE Plasma, GNOME and others), which may ask you to
+  allow them the first time; a hotkey changed in Medal changes there too (KDE: System Settings › Shortcuts ›
+  Medal). On X11 Medal grabs the keys itself.
+- **Recorder Settings**: Manual capture or Recording off.
+- **Quality**: presets, or resolution, frame rate, bitrate, Video Encoder (GPU or CPU) and the codecs your GPU can
+  do. Under them, gpu-screen-recorder's own options: constant bitrate or constant quality, color range and audio
+  codec (kept in `~/.config/medaltv-linux/recorder.json`). A resolution as tall as the monitor records it as it is.
+- **Audio**: clips record what you hear (your default output) and your microphone (your default input) as one
+  track; pick the devices in your desktop's sound settings.
+- **Screen Recording**: Monitor Selection, the monitor to record (the first one if none is picked).
 - **Advanced**: Recording Buffer (memory or disk), Framerate Mode (VFR or CFR) and Show Mouse Cursor.
-- **Audio**: what you hear (your default output) and your microphone (your default input), as one track; the page
-  says so instead of Medal's per-app and microphone options. Pick the devices in your desktop's sound settings.
-- **When you clip**: Medal's clip sound plays (Sound Alerts: on/off, which sound, a custom file, volume; "Default"
-  comes with Medal's Windows recorder, so `install.sh` takes just that sound from it, from Medal's servers) and a desktop notification says the clip
-  was saved, if Notifications › Enable Desktop Notifications is on. Medal's in-game overlay is Windows-only.
-- **Windows OS Settings**: Automatic Startup adds Medal to your desktop's autostart (`~/.config/autostart`); Game
-  Mode, administrator and GPU scheduling options are hidden. Sound Alerts only lists the sounds that can play.
-- **Uploads**: set to **Never** the first time, so clips stay on your PC until you upload them. Medal's own default,
-  "When my game closes", uploads a clip right away when no game was detected (any game not from Steam); pick it
-  again if you want that.
-- On Wayland the hotkeys go through your desktop's global shortcuts (the GlobalShortcuts portal: KDE Plasma, GNOME
-  and others); the first time, it may ask you to allow them. A hotkey changed in Medal changes there too (KDE: System
-  Settings › Shortcuts › Medal). On X11 Medal grabs the keys itself.
-- `NO_RECORDER=1 medaltv` (Medal's own switch) starts Medal without the recorder and leaves its settings pages as
-  they are.
-- If you also run gpu-screen-recorder's own app with replay on, you record twice; turn its replay off.
+- **Sound Alerts**: the clip sound: on or off, which one, a custom file, volume. "Default" comes with Medal's
+  Windows recorder, so `install.sh` takes just that sound from it, from Medal's servers.
+- **Windows OS Settings**: Automatic Startup adds Medal to your desktop's autostart (`~/.config/autostart`);
+  Automatically Focus Medal and Quit on Close work as on Windows.
+- **Uploads**: "When my game closes" uploads a clip right away when no game was detected (any game not from Steam).
+
+What the Linux recorder can't do is hidden, so it doesn't look like it works: the Video Overlays, Auto Clipping,
+Custom Game Settings and Overlay pages; long recording, bookmark and screenshot hotkeys, Voice Clipping, and the Long
+Recording and Auto Clip buttons in the top bar; game switching and game detection options; Windows' Game Mode,
+administrator and GPU scheduling options; and sounds for things that never happen. Your saved settings for them are
+kept.
+
+`NO_RECORDER=1 medaltv` (Medal's own switch) starts Medal without the recorder and with its settings pages as they
+are. If you also run gpu-screen-recorder's own app with replay on, you record twice; turn its replay off.
 
 ### Clips from other recorders
 
-MedalMod's **ClipFolderImport** plugin (on by default here) adds every video saved into
+You don't need this to record with Medal. To add clips from another recorder (OBS, gpu-screen-recorder's own app),
+turn on MedalMod's **ClipFolderImport** plugin (Settings › MedalMod › Plugins). It adds every video saved into
 `~/Videos/MedalImport` to your Medal library, then deletes it from that folder (Medal keeps its own copy in
-`~/Videos/Medal/Imports`; turn this off in the plugin's settings). It does not look in subfolders.
+`~/Videos/Medal/Imports`; that can be turned off in the plugin's settings). It does not look in subfolders.
 
 A clip named like `Fortnite - 2026-12-03 21-45-04.mp4` goes under that game, at that time, so you don't
 have to pick the game before uploading. If Medal finds no game of that name, the clip goes under Imported.
@@ -116,9 +121,10 @@ open the replay settings, switch to **Advanced view** (the General section only 
 
 ## Development
 
-`install.sh` does the work; `medalpkg.py` reads Medal's package feed and packages; `loader.js`
+`install.sh` does the work; `medalpkg.py` reads Medal's package feed and packages (and takes the clip sound out of
+Medal's Windows recorder); `loader.js`
 becomes `resources/app/index.js`, stubs the Windows-only modules and turns on Medal's Windows tray icon and
-window buttons (which Medal only has on Windows) before starting Medal (or MedalMod). `recorder.js` is Medal's
+window buttons (which Medal only has on Windows) and Automatic Startup before starting Medal (or MedalMod). `recorder.js` is Medal's
 recorder for Linux (how it works is at its top); `portal.js` binds its hotkeys through the desktop's GlobalShortcuts
 portal.
 

@@ -30,7 +30,8 @@ for arg in "$@"; do
         --update) update=1 ;;
         --no-medalmod) medalmod=0 ;;
         --uninstall)
-            rm -rf "$DATA" "$CACHE" "$BIN/medaltv" "$DESKTOP" "$OLD_DESKTOP"
+            # (and Medal's Automatic Startup entry, which would start a Medal that's gone)
+            rm -rf "$DATA" "$CACHE" "$BIN/medaltv" "$DESKTOP" "$OLD_DESKTOP" "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/medal.desktop"
             echo "Removed medaltv-linux. Your Medal data (~/.config/Medal) and clips are untouched."
             exit 0 ;;
         *) echo "Unknown option $arg (see the top of $0)" >&2; exit 2 ;;
@@ -193,13 +194,6 @@ Type=Application
 Categories=Game;AudioVideo;
 StartupWMClass=Medal
 EOF
-
-# clips saved by any recorder into ~/Videos/MedalImport show up in Medal (MedalMod's ClipFolderImport)
-mm_settings=${XDG_CONFIG_HOME:-$HOME/.config}/MedalMod/settings.json
-if [ -n "$mm_tag" ] && [ ! -f "$mm_settings" ]; then
-    mkdir -p "$(dirname "$mm_settings")"
-    echo '{"plugins":{"ClipFolderImport":{"enabled":true}},"enabledThemes":[]}' > "$mm_settings"
-fi
 
 [ "$medalmod" = 1 ] || touch "$DATA/no-medalmod"
 echo "$want" > "$DATA/installed"
