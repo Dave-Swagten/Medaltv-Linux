@@ -58,17 +58,11 @@ download() { # url dest: kept in the cache; an interrupted download stays .part 
 mkdir -p "$DATA" "$CACHE"
 read -r medal_ver medal_file medal_sha < <(curl -fsSL "$FEED/releases.production.json" | python3 "$here/medalpkg.py" newest)
 
-mm_tag="" mm_url=""
+mm_tag=""
 if [ "$medalmod" = 1 ]; then
-    if command -v gh >/dev/null && gh auth status >/dev/null 2>&1; then
-        # works for a private MedalMod repo the gh login can read
-        mm_tag=$(gh release view -R "$MEDALMOD_REPO" --json tagName -q .tagName 2>/dev/null || true)
-    else
-        mm_tag=$(curl -fsSL "https://api.github.com/repos/$MEDALMOD_REPO/releases/latest" 2>/dev/null \
-            | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])' 2>/dev/null || true)
-        [ -n "$mm_tag" ] && mm_url="https://github.com/$MEDALMOD_REPO/releases/download/$mm_tag/$MEDALMOD_ASSET"
-    fi
-    [ -n "$mm_tag" ] || echo "MedalMod release not found (private repo? run 'gh auth login'); continuing without MedalMod" >&2
+    mm_tag=$(curl -fsSL "https://api.github.com/repos/$MEDALMOD_REPO/releases/latest" 2>/dev/null \
+        | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])' 2>/dev/null || true)
+    [ -n "$mm_tag" ] || echo "Could not reach MedalMod's releases; continuing without MedalMod" >&2
 fi
 
 want="$medal_ver medalmod=${mm_tag:-none}"
@@ -125,11 +119,7 @@ rm -rf "$unpacked"/lib/binding/*-win32-* "$unpacked/lib/sqlite3.exe"
 
 if [ -n "$mm_tag" ]; then
     mm_zip=$CACHE/medalmod-$mm_tag.zip
-    if [ -n "$mm_url" ]; then
-        download "$mm_url" "$mm_zip"
-    elif [ ! -f "$mm_zip" ]; then
-        gh release download "$mm_tag" -R "$MEDALMOD_REPO" -p "$MEDALMOD_ASSET" -O "$mm_zip"
-    fi
+    download "https://github.com/$MEDALMOD_REPO/releases/download/$mm_tag/$MEDALMOD_ASSET" "$mm_zip"
     unzip -q "$mm_zip" -d "$new/resources/medalmod"
     [ -f "$new/resources/medalmod/main.js" ] || { echo "$MEDALMOD_ASSET has no main.js" >&2; exit 1; }
 fi

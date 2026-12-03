@@ -25,9 +25,8 @@ git clone https://github.com/Dave-Swagten/medaltv-linux && cd medaltv-linux
 
 Start Medal from your app menu, or run `medaltv`.
 
-MedalMod comes from MedalMod's latest GitHub release. While that repo is private, install the
-[GitHub CLI](https://cli.github.com) and run `gh auth login` first; without it Medal installs without MedalMod.
-`./install.sh --no-medalmod` skips it on purpose (delete `~/.local/share/medaltv-linux/no-medalmod` to undo).
+MedalMod comes from MedalMod's latest GitHub release. `./install.sh --no-medalmod` skips it
+(delete `~/.local/share/medaltv-linux/no-medalmod` to undo).
 
 ## Updates
 
