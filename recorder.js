@@ -591,14 +591,23 @@ function install() {
         return { fields, values: optionValues() };
     }
 
-    /** Once: gpu-screen-recorder's defaults for Medal's quality settings and for its own options */
+    /**
+     * Once: gpu-screen-recorder's defaults for Medal's quality settings and for its own options. And once: Uploads
+     * "Never". Medal's default, "When my game closes", uploads a clip right away when no game was detected (any game
+     * but Steam's), so every clip would go online. Changing it afterwards in Medal sticks.
+     */
     async function setDefaults() {
-        if (options.defaultsSet) return;
         const update = ipcMain._invokeHandlers?.get("setting:updateBulk");
         if (!update) return warn("could not set gpu-screen-recorder's defaults: Medal's settings changed");
+        if (!options.uploadsOff) {
+            await update({}, { AutoUploadOption: "OFF" });
+            saveOptions({ ...options, uploadsOff: 1 });
+            log("set Uploads to Never");
+        }
+        if (options.defaultsSet) return;
         const defaults = medalDefaults(screens.find(m => m.name === captureTarget(medal.MonitorDeviceName, screens)));
         await update({}, defaults);
-        saveOptions({ defaultsSet: 1 });
+        saveOptions({ defaultsSet: 1, uploadsOff: 1 });
         log("set gpu-screen-recorder's defaults:", JSON.stringify(defaults));
     }
 

@@ -73,8 +73,9 @@ Medal's games the way Medal matches imported clips.
   says so instead of Medal's per-app and microphone options. Pick the devices in your desktop's sound settings.
 - **Windows OS Settings**: Automatic Startup adds Medal to your desktop's autostart (`~/.config/autostart`); Game
   Mode, administrator and GPU scheduling options are hidden. Sound Alerts only lists the sounds that can play.
-- **Uploads**: with Medal's default, "When my game closes", clips upload when your game closes, or right away when
-  no game was detected. Pick **Never** to keep clips local.
+- **Uploads**: set to **Never** the first time, so clips stay on your PC until you upload them. Medal's own default,
+  "When my game closes", uploads a clip right away when no game was detected (any game not from Steam); pick it
+  again if you want that.
 - On Wayland the hotkeys go through your desktop's global shortcuts (the GlobalShortcuts portal: KDE Plasma, GNOME
   and others); the first time, it may ask you to allow them. A hotkey changed in Medal changes there too (KDE: System
   Settings › Shortcuts › Medal). On X11 Medal grabs the keys itself.
