@@ -81,8 +81,15 @@ test("captured keys use Medal's names and turn back into the same accelerator", 
 });
 
 test("gpu-screen-recorder's monitors and codecs", () => {
-    assert.deepEqual(r.monitorChoices("DP-1|2560x1440\nDP-2|1920x1080\n"),
+    const list = r.monitors("DP-1|2560x1440\nDP-2|1920x1080\n");
+    assert.deepEqual(r.monitorChoices(list),
         [{ value: "DP-1", label: "DP-1 (2560x1440)" }, { value: "DP-2", label: "DP-2 (1920x1080)" }]);
+    assert.equal(r.captureTarget("", list), "DP-1");
+    assert.equal(r.captureTarget("screen", list), "DP-1");
+    assert.equal(r.captureTarget("DP-2", list), "DP-2");
+    assert.equal(r.captureTarget("portal", list), "portal");
+    assert.deepEqual(r.medalResolution({ height: 1440 }), { width: 2560, height: 1440 });
+    assert.deepEqual(r.medalResolution({ height: 1200 }), { width: 1920, height: 1080 });
     assert.deepEqual(r.medalCodecs("section=video_codecs\nh264\nh264_software\nhevc\nhevc_hdr\nav1\nsection=containers\nmp4\n"),
         ["H264", "H265", "AV1"]);
     assert.deepEqual(r.medalCodecs(""), []);
@@ -99,7 +106,8 @@ test("gsrOptions keeps valid values and fills in defaults", () => {
 test("gsrArgs follows Medal's settings and the gpu-screen-recorder options", () => {
     const where = { outputDir: "/clips", ipcSocket: "/run/gsr.sock" };
     const args = r.gsrArgs({ TargetFPS: 144, Bitrate: 25, Codec: "H265", MicEnabled: false, Resolution: { width: 1280, height: 720 },
-        Hotkeys: { hotkeys: [{ action: "clip;length=120", inputs: "F8" }] } }, { capture: "DP-1" }, where);
+        Hotkeys: { hotkeys: [{ action: "clip;length=120", inputs: "F8" }] } }, { capture: "DP-1" },
+        { ...where, monitors: [{ name: "DP-1", width: 2560, height: 1440 }] });
     const get = (a, flag) => a[a.indexOf(flag) + 1];
     assert.equal(get(args, "-w"), "DP-1");
     assert.equal(get(args, "-f"), "144");
@@ -113,6 +121,9 @@ test("gsrArgs follows Medal's settings and the gpu-screen-recorder options", () 
     assert.equal(get(args, "-ipc"), "/run/gsr.sock");
     const other = r.gsrArgs({ Encoder: "CPU", Codec: "AV1" }, { quality: "very_high", audioCodec: "opus", framerateMode: "cfr" }, where);
     assert.equal(get(other, "-w"), "screen");
+    const native = r.gsrArgs({ Resolution: { width: 2560, height: 1440 } }, {}, { ...where, monitors: [{ name: "DP-1", width: 3440, height: 1440 }] });
+    assert.ok(!native.includes("-s"));
+    assert.equal(get(native, "-ac"), "opus");
     assert.equal(get(other, "-encoder"), "cpu");
     assert.equal(get(other, "-k"), "h264");
     assert.equal(get(other, "-bm"), "qp");
@@ -120,4 +131,19 @@ test("gsrArgs follows Medal's settings and the gpu-screen-recorder options", () 
     assert.equal(get(other, "-ac"), "opus");
     assert.equal(get(other, "-fm"), "cfr");
     assert.ok(!other.includes("-s"));
+});
+
+const p = require("../portal.js");
+test("portal: triggers, ids and D-Bus messages", () => {
+    assert.equal(p.xdgTrigger("CTRL + SHIFT + c"), "CTRL+SHIFT+c");
+    assert.equal(p.xdgTrigger("WIN + PAGEUP"), "LOGO+Page_Up");
+    assert.equal(p.xdgTrigger("F8"), "F8");
+    assert.equal(p.xdgTrigger("MOUSE4"), null);
+    assert.equal(p.shortcutId("clip-30", "ALT + F8"), "clip-30-ALT_F8");
+    const raw = p.encodeMessage({ type: "call", serial: 7, path: "/a", member: "M", signature: "oa(sa{sv})sa{sv}",
+        body: ["/s", [["id", { description: ["s", "d"] }]], "", { handle_token: ["s", "t"] }] });
+    assert.equal(p.messageLength(raw), raw.length);
+    const msg = p.decodeMessage(raw);
+    assert.equal(msg.serial, 7);
+    assert.deepEqual(msg.body, ["/s", [["id", { description: "d" }]], "", { handle_token: "t" }]);
 });

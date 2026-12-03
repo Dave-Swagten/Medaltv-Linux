@@ -8,7 +8,9 @@
 // skips the download, and instead of starting MedalEncoder.exe connects to that server from inside Medal. It keeps
 // gpu-screen-recorder running in replay mode with Medal's settings (resolution, fps, bitrate, encoder, codec,
 // microphone, clip length) and saves a clip when one of Medal's clip hotkeys is pressed. Hotkeys are set in Medal's
-// settings as on Windows: Medal asks the recorder to capture the keys, which it reads from Medal's window.
+// settings as on Windows: Medal asks the recorder to capture the keys, which it reads from Medal's window. On Wayland
+// they're bound through the desktop's GlobalShortcuts portal (portal.js), so the desktop follows changes made in Medal.
+// The first time, Medal's quality settings are set to gpu-screen-recorder's defaults.
 //
 // It also changes Medal's settings pages (UI_PATCHES): Recorder Settings only offers manual capture or recording off,
 // and Quality gets a row of gpu-screen-recorder's own options, kept in ~/.config/medaltv-linux/recorder.json.
@@ -19,6 +21,7 @@
 const HOOK = "__medalLinuxRecorder";
 const SCREEN_RECORDING = "1b7CpvXVSuB"; // Medal's "Screen Recording" game category
 const GSR_FLATPAK = "com.dec05eba.gpu_screen_recorder";
+const APP_ID = "medal"; // the desktop's name for Medal (medal.desktop), under which it keeps the shortcuts
 
 // Edits to Medal's recorder class (RecorderHandler2 in main.min.js). All or nothing: with only some of them, Medal
 // would try to start MedalEncoder.exe.
@@ -42,11 +45,14 @@ function patchRecorder(code) {
 
 // --- gpu-screen-recorder's own options, on Medal's Quality page ---
 
-/** Options Medal's settings don't have; `choices` of "capture" are filled in from the monitors */
+// Defaults are gpu-screen-recorder's (as its own app sets up replays): 60 fps, a constant 40 Mbps, the monitor's own
+// resolution, H264, variable frame rate, limited color range, Opus audio, the cursor, the replay in memory.
+
+/** Options Medal's settings don't have; "capture" is "" for the first monitor, and its choices are the monitors */
 const GSR_FIELDS = [
-    { key: "capture", label: "Monitor", default: "screen", choices: [{ value: "screen", label: "First monitor" }, { value: "portal", label: "Pick with the desktop's dialog" }] },
+    { key: "capture", label: "Monitor", default: "", choices: [{ value: "portal", label: "Ask with the desktop's dialog" }] },
     { key: "quality", label: "Bitrate", default: "medal", choices: [
-        { value: "medal", label: "Medal's bitrate (constant)" },
+        { value: "medal", label: "Constant: Medal's bitrate" },
         { value: "high", label: "Constant quality: high" },
         { value: "very_high", label: "Constant quality: very high" },
         { value: "ultra", label: "Constant quality: ultra" },
@@ -55,7 +61,7 @@ const GSR_FIELDS = [
         { value: "vfr", label: "Variable" }, { value: "cfr", label: "Constant" }, { value: "content", label: "Match the content" },
     ] },
     { key: "colorRange", label: "Color range", default: "limited", choices: [{ value: "limited", label: "Limited" }, { value: "full", label: "Full" }] },
-    { key: "audioCodec", label: "Audio codec", default: "aac", choices: [{ value: "aac", label: "AAC" }, { value: "opus", label: "Opus" }] },
+    { key: "audioCodec", label: "Audio codec", default: "opus", choices: [{ value: "aac", label: "AAC" }, { value: "opus", label: "Opus" }] },
     { key: "replayStorage", label: "Replay buffer in", default: "ram", choices: [{ value: "ram", label: "Memory" }, { value: "disk", label: "Disk" }] },
     { key: "cursor", label: "Record the cursor", default: "yes", choices: [{ value: "yes", label: "Yes" }, { value: "no", label: "No" }] },
 ];
@@ -65,15 +71,41 @@ function gsrOptions(saved = {}, fields = GSR_FIELDS) {
     const out = {};
     for (const f of fields) {
         const v = saved[f.key];
-        out[f.key] = f.choices.some(c => c.value === v) || (f.key === "capture" && typeof v === "string" && v) ? v : f.default;
+        out[f.key] = f.choices.some(c => c.value === v) || (f.key === "capture" && typeof v === "string") ? v : f.default;
     }
     return out;
 }
 
-/** "DP-1|2560x1440" lines of `gpu-screen-recorder --list-monitors` as choices of the Monitor option */
-function monitorChoices(listOutput) {
-    return String(listOutput).split("\n").map(l => l.trim().split("|")).filter(([name]) => name)
-        .map(([name, size]) => ({ value: name, label: size ? `${name} (${size})` : name }));
+/** "DP-1|2560x1440" lines of `gpu-screen-recorder --list-monitors` as [{ name, width, height }] */
+function monitors(listOutput) {
+    return String(listOutput).split("\n").map(l => l.trim().split("|")).filter(([name]) => name).map(([name, size]) => {
+        const [width, height] = (size ?? "").split("x").map(Number);
+        return { name, width: width || 0, height: height || 0 };
+    });
+}
+
+/** The monitors as choices of the Monitor option */
+function monitorChoices(list) {
+    return list.map(m => ({ value: m.name, label: m.width ? `${m.name} (${m.width}x${m.height})` : m.name }));
+}
+
+/** What to record: the chosen monitor if it's there, the desktop's dialog, or else the first monitor */
+function captureTarget(capture, list) {
+    if (capture === "portal" || list.some(m => m.name === capture)) return capture;
+    return list[0]?.name ?? "screen";
+}
+
+/** Medal's resolution setting for a monitor: the largest of Medal's own that fits it */
+const MEDAL_RESOLUTIONS = [[640, 360], [854, 480], [1280, 720], [1920, 1080], [2560, 1440], [3840, 2160]];
+function medalResolution(monitor) {
+    const fits = MEDAL_RESOLUTIONS.filter(([, h]) => !monitor?.height || h <= monitor.height);
+    const [width, height] = fits[fits.length - 1] ?? MEDAL_RESOLUTIONS[3];
+    return { width, height };
+}
+
+/** gpu-screen-recorder's defaults as Medal's settings, set once (Medal's own are 720p and 10 Mbps) */
+function medalDefaults(monitor) {
+    return { RecordingPreset: "custom", TargetFPS: 60, Bitrate: 40, Resolution: medalResolution(monitor), Codec: "H264", Encoder: "GPU" };
 }
 
 /** Medal's codec names for `gpu-screen-recorder --info`'s video_codecs (GPU ones; CPU only does H264) */
@@ -170,7 +202,7 @@ function heldModifiers(input) {
 const CODECS = { H264: "h264", H265: "hevc", HEVC: "hevc", AV1: "av1" };
 
 /** gpu-screen-recorder replay-mode arguments for Medal's recording settings and the gpu-screen-recorder options */
-function gsrArgs(settings, options, { outputDir, ipcSocket }) {
+function gsrArgs(settings, options, { outputDir, ipcSocket, monitors: list = [] }) {
     const o = gsrOptions(options);
     const fps = Number(settings.TargetFPS) > 0 ? Math.round(Number(settings.TargetFPS)) : 60;
     const mbps = Number(settings.Bitrate) > 0 ? Number(settings.Bitrate) : 10; // Medal's Bitrate is in Mbps
@@ -178,15 +210,19 @@ function gsrArgs(settings, options, { outputDir, ipcSocket }) {
     const lengths = hotkeys(settings).map(h => clipLength(h.action)).filter(n => n !== null);
     const seconds = Math.min(Math.max(30, ...lengths), 600);
     const cpu = settings.Encoder === "CPU";
+    const capture = captureTarget(o.capture, list);
+    const monitor = list.find(m => m.name === capture);
+    // Medal's resolution is a limit (720p of a 1440p screen); as tall as the monitor or more is its own size, which
+    // keeps an ultrawide monitor's shape
     const res = settings.Resolution;
+    const scale = res && res.width > 0 && res.height > 0 && !(monitor?.height && res.height >= monitor.height);
     return [
-        "-w", o.capture,
+        "-w", capture,
         "-c", "mp4",
         "-f", String(fps),
         "-r", String(seconds),
         "-replay-storage", o.replayStorage,
-        // Medal's resolution is a limit (720p of a 1440p screen); gpu-screen-recorder keeps the aspect ratio
-        ...(res && res.width > 0 && res.height > 0 ? ["-s", `${res.width}x${res.height}`] : []),
+        ...(scale ? ["-s", `${res.width}x${res.height}`] : []),
         "-encoder", cpu ? "cpu" : "gpu",
         "-k", cpu ? "h264" : CODECS[String(settings.Codec ?? "").toUpperCase()] ?? "auto",
         ...(o.quality === "medal" ? ["-bm", "cbr", "-q", String(Math.round(mbps * 1000))] : ["-bm", "qp", "-q", o.quality]),
@@ -238,7 +274,8 @@ function qualityPage(code) {
 
 /** Sets the recorder up in Medal's main process; call before Medal's code loads */
 function install() {
-    const { app, globalShortcut, webContents } = require("electron");
+    const { app, globalShortcut, webContents, ipcMain } = require("electron");
+    const portal = require("./portal.js");
     const fs = require("fs");
     const path = require("path");
     const net = require("net");
@@ -263,7 +300,12 @@ function install() {
     const optionsFile = path.join(process.env.XDG_CONFIG_HOME || path.join(app.getPath("home"), ".config"), "medaltv-linux", "recorder.json");
     let options = {};
     try { options = JSON.parse(fs.readFileSync(optionsFile, "utf8")); } catch {}
-    let fields = GSR_FIELDS;
+    const saveOptions = next => {
+        options = next;
+        fs.mkdirSync(path.dirname(optionsFile), { recursive: true });
+        fs.writeFileSync(optionsFile, JSON.stringify(options, null, 4) + "\n");
+    };
+    let fields = GSR_FIELDS, screens = [];
 
     const onPath = cmd => (process.env.PATH || "").split(":").some(d => {
         try { fs.accessSync(path.join(d, cmd), fs.constants.X_OK); return true; } catch { return false; }
@@ -312,7 +354,7 @@ function install() {
         if (!how) return warn("gpu-screen-recorder is not installed; run install.sh again to install it");
         fs.mkdirSync(how.socketDir, { recursive: true });
         const socket = path.join(how.socketDir, `medaltv-gsr-${process.pid}.sock`);
-        const args = [...how.pre, ...gsrArgs(medal, options, { outputDir, ipcSocket: socket })];
+        const args = [...how.pre, ...gsrArgs(medal, options, { outputDir, ipcSocket: socket, monitors: screens })];
         if (gsr && gsrRunning === args.join("\0")) return;
         stopGsr();
         gsrRunning = args.join("\0");
@@ -373,19 +415,57 @@ function install() {
         });
     }
 
-    // On Wayland each change of shortcuts is a round trip to the desktop's portal (and maybe a prompt), so they
-    // are only re-registered when Medal's clip hotkeys change
+    // Clip hotkeys. On Wayland they go through the desktop's GlobalShortcuts portal (portal.js), one shortcut per
+    // hotkey with its keys in its id, so the desktop (KDE Plasma's System Settings too) follows changes made in Medal.
+    // Elsewhere, or with no portal, they're Electron's. Each change is a round trip to the desktop, so they're only
+    // bound again when Medal's clip hotkeys change.
+    const wayland = process.env.XDG_SESSION_TYPE === "wayland" || !!process.env.WAYLAND_DISPLAY;
+    let shortcutPortal = null, portalClips = new Map();
+    function getPortal() {
+        if (!wayland) return Promise.resolve(null);
+        shortcutPortal ??= portal.globalShortcuts({
+            onActivated: id => portalClips.has(id) && clip(portalClips.get(id)).catch(e => warn("clip failed:", e.message)),
+            log: warn,
+        }).catch(e => {
+            warn(`no GlobalShortcuts portal (${e.message}); using Electron's global shortcuts`);
+            return null;
+        });
+        return shortcutPortal;
+    }
+
     let registered = "";
     function registerHotkeys() {
         const wanted = !recording() || capturing ? [] : hotkeys(medal)
             .filter(h => clipLength(h.action) !== null && (!h.device || h.device === "keyboard"))
-            .map(h => ({ inputs: h.inputs, acc: accelerator(h.inputs), seconds: clipLength(h.action) }));
+            .map(h => ({ inputs: h.inputs, seconds: clipLength(h.action) }));
         const key = JSON.stringify(wanted);
         if (key === registered) return;
         registered = key;
+        getPortal().then(p => p ? bindPortal(p, wanted) : bindElectron(wanted));
+    }
+
+    function bindPortal(p, wanted) {
+        const list = [];
+        const clips = new Map();
+        for (const { inputs, seconds } of wanted) {
+            const trigger = portal.xdgTrigger(inputs);
+            if (!trigger) { warn(`can't use the hotkey "${inputs}" on Linux`); continue; }
+            const id = portal.shortcutId(`clip-${seconds}`, inputs);
+            if (clips.has(id)) continue;
+            clips.set(id, seconds);
+            list.push({ id, trigger, description: `Save a ${seconds} s clip (${inputs})` });
+        }
+        portalClips = clips;
+        p.bind(list, { component: APP_ID }).then(bound => {
+            for (const b of bound) log(`clip hotkey ${b.trigger || "(none; set it in the desktop's settings)"} saves ${clips.get(b.id)} s`);
+        }, e => warn("could not bind the clip hotkeys:", e.message));
+    }
+
+    function bindElectron(wanted) {
         for (const a of shortcuts) globalShortcut.unregister(a);
         shortcuts = [];
-        for (const { inputs, acc, seconds } of wanted) {
+        for (const { inputs, seconds } of wanted) {
+            const acc = accelerator(inputs);
             if (!acc) { warn(`can't use the hotkey "${inputs}" on Linux`); continue; }
             if (shortcuts.includes(acc)) continue;
             const ok = globalShortcut.register(acc, () => clip(seconds).catch(e => warn("clip failed:", e.message)));
@@ -430,19 +510,36 @@ function install() {
         return true;
     }
 
+    async function findMonitors() {
+        screens = monitors(await gsrQuery("--list-monitors"));
+        fields = GSR_FIELDS.map(f => f.key === "capture" ? { ...f, choices: [...monitorChoices(screens), ...f.choices] } : f);
+    }
+    /** The options for Medal's Quality page; the Monitor shows the one being recorded */
+    const optionValues = () => {
+        const values = gsrOptions(options, fields);
+        return { ...values, capture: captureTarget(values.capture, screens) };
+    };
     async function recorderOptions() {
-        const monitors = monitorChoices(await gsrQuery("--list-monitors"));
-        fields = GSR_FIELDS.map(f => f.key === "capture" ? { ...f, choices: [...f.choices, ...monitors] } : f);
-        return { fields, values: gsrOptions(options, fields) };
+        await findMonitors();
+        return { fields, values: optionValues() };
     }
     function setRecorderOption({ key, value } = {}) {
         const field = fields.find(f => f.key === key);
         if (!field || !field.choices.some(c => c.value === value)) return null;
-        options = { ...gsrOptions(options, fields), [key]: value };
-        fs.mkdirSync(path.dirname(optionsFile), { recursive: true });
-        fs.writeFileSync(optionsFile, JSON.stringify(options, null, 4) + "\n");
+        saveOptions({ ...options, ...gsrOptions(options, fields), [key]: value });
         startGsr();
-        return { fields, values: options };
+        return { fields, values: optionValues() };
+    }
+
+    /** Once: gpu-screen-recorder's defaults for Medal's quality settings and for its own options */
+    async function setDefaults() {
+        if (options.defaultsSet) return;
+        const update = ipcMain._invokeHandlers?.get("setting:updateBulk");
+        if (!update) return warn("could not set gpu-screen-recorder's defaults: Medal's settings changed");
+        const defaults = medalDefaults(screens.find(m => m.name === captureTarget("", screens)));
+        await update({}, defaults);
+        saveOptions({ defaultsSet: 1 });
+        log("set gpu-screen-recorder's defaults:", JSON.stringify(defaults));
     }
 
     /** Tells Medal which encoders and codecs there are, for its Quality page */
@@ -480,7 +577,9 @@ function install() {
             log(`connected to Medal on port ${rec.port}`);
             try {
                 await call("handshake", { preferredVersion: 1, supportedVersions: [1] });
+                await findMonitors();
                 onSettings(await call("recordingSettings"));
+                await setDefaults().catch(e => warn("could not set gpu-screen-recorder's defaults:", e.message));
                 await call("recordingReady");
                 await reportCapabilities();
             } catch (e) { warn("could not set up with Medal:", e.message); }
@@ -520,5 +619,6 @@ function install() {
 
 module.exports = {
     HOOK, PATCHES, UI_PATCHES, GSR_FIELDS, patchRecorder, qualityPage, applySettings, hotkeys, clipLength, accelerator,
-    keyName, heldModifiers, gsrOptions, gsrArgs, monitorChoices, medalCodecs, install,
+    keyName, heldModifiers, gsrOptions, gsrArgs, monitors, monitorChoices, captureTarget, medalResolution, medalDefaults,
+    medalCodecs, install,
 };

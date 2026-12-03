@@ -55,15 +55,17 @@ gpu-screen-recorder recording in the background, and each clip goes straight int
 - **Recorder Settings**: Manual capture or Recording off. Medal's other options there (recording whole game
   sessions, game switching, screenshots, game detection) need its Windows recorder and are hidden.
 - **Quality**: Medal's presets and custom resolution, frame rate and bitrate, Video Encoder (GPU or CPU) and the
-  codecs gpu-screen-recorder supports on your GPU. Under them, gpu-screen-recorder's own options: which monitor,
-  constant bitrate or constant quality, frame rate mode, color range, audio codec, replay buffer in memory or on disk,
-  and the cursor (saved in `~/.config/medaltv-linux/recorder.json`).
+  codecs gpu-screen-recorder supports on your GPU. Under them, gpu-screen-recorder's own options: which monitor (or
+  your desktop's dialog), constant bitrate or constant quality, frame rate mode, color range, audio codec, replay
+  buffer in memory or on disk, and the cursor (saved in `~/.config/medaltv-linux/recorder.json`). The first time,
+  these are set to gpu-screen-recorder's own defaults: your first monitor at its resolution, 60 fps, a constant
+  40 Mbps, H264 and Opus (Medal's are 720p and 10 Mbps). A resolution as tall as the monitor records it as it is.
 - **Audio**: your default output, plus your default microphone unless the microphone is off in Medal.
 - **Uploads**: Medal's default, "When my game closes", uploads a clip right away when no game is running, which is
   always the case for now (detecting the game isn't done yet). Pick **Never** to keep clips local.
-- On Wayland the hotkey goes through your desktop's global shortcuts (KDE, GNOME); the first time, it may ask you to
-  allow Medal's shortcut. The desktop keeps the key Medal first gave it: after changing the clip hotkey in Medal,
-  change Medal's shortcut in your desktop's shortcut settings too (KDE: System Settings › Shortcuts › Medal).
+- On Wayland the hotkeys go through your desktop's global shortcuts (the GlobalShortcuts portal: KDE Plasma, GNOME
+  and others); the first time, it may ask you to allow them. A hotkey changed in Medal changes there too (KDE: System
+  Settings › Shortcuts › Medal). On X11 Medal grabs the keys itself.
 - `NO_RECORDER=1 medaltv` (Medal's own switch) starts Medal without the recorder and leaves its settings pages as
   they are.
 - If you also run gpu-screen-recorder's own app with replay on, you record twice; turn its replay off.
@@ -101,7 +103,8 @@ open the replay settings, switch to **Advanced view** (the General section only 
 `install.sh` does the work; `medalpkg.py` reads Medal's package feed and packages; `loader.js`
 becomes `resources/app/index.js`, stubs the Windows-only modules and turns on Medal's Windows tray icon and
 window buttons (which Medal only has on Windows) before starting Medal (or MedalMod). `recorder.js` is Medal's
-recorder for Linux (how it works is at its top).
+recorder for Linux (how it works is at its top); `portal.js` binds its hotkeys through the desktop's GlobalShortcuts
+portal.
 
 ```sh
 python3 -m unittest discover -s tests

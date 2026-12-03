@@ -90,8 +90,8 @@ if [ "$medalmod" = 1 ]; then
     [ -n "$mm_tag" ] || echo "Could not reach MedalMod's releases; continuing without MedalMod" >&2
 fi
 
-# the Linux parts (this script, loader.js, recorder.js) count too, so a new copy of this repo rebuilds
-linux_ver=$(cat "$here/install.sh" "$here/loader.js" "$here/recorder.js" | sha256sum | cut -c1-12)
+# the Linux parts (this script, loader.js, recorder.js, portal.js) count too, so a new copy of this repo rebuilds
+linux_ver=$(cat "$here/install.sh" "$here/loader.js" "$here/recorder.js" "$here/portal.js" | sha256sum | cut -c1-12)
 want="$medal_ver medalmod=${mm_tag:-none} linux=$linux_ver"
 if [ -x "$DATA/app/medal" ] && [ "$(cat "$DATA/installed" 2>/dev/null)" = "$want" ]; then
     log "Up to date: Medal $medal_ver, MedalMod ${mm_tag:-none}"
@@ -131,6 +131,7 @@ rm -rf "$CACHE/extract"
 mkdir -p "$new/resources/app"
 cp "$here/loader.js" "$new/resources/app/index.js"
 cp "$here/recorder.js" "$new/resources/app/recorder.js"
+cp "$here/portal.js" "$new/resources/app/portal.js"
 echo '{"name":"Medal","productName":"Medal","main":"index.js"}' > "$new/resources/app/package.json"
 
 # Medal's sqlite driver is better-sqlite3 (N-API, not tied to an Electron version). Medal looks in the
@@ -159,7 +160,7 @@ rm -rf "$DATA/app.old"
 
 # --- launcher, menu entry, and a copy of this installer for updates ---
 mkdir -p "$DATA/installer" "$BIN" "$(dirname "$DESKTOP")"
-if [ "$here" != "$DATA/installer" ]; then cp "$here/install.sh" "$here/medalpkg.py" "$here/loader.js" "$here/recorder.js" "$DATA/installer/"; fi
+if [ "$here" != "$DATA/installer" ]; then cp "$here/install.sh" "$here/medalpkg.py" "$here/loader.js" "$here/recorder.js" "$here/portal.js" "$DATA/installer/"; fi
 chmod +x "$DATA/installer/install.sh"
 cp "$DATA/app/resources/_app.asar.unpacked/src/assets/icon/MedalApp.png" "$DATA/medal.png"
 
