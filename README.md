@@ -1,6 +1,14 @@
 # medaltv-linux
 
 Runs the [Medal](https://medal.tv) desktop app on Linux, with [MedalMod](https://github.com/Dave-Swagten/MedalMod).
+Unofficial: Medal has no Linux app and does not support this.
+
+Questions and help: [MedalMod Discord](https://discord.gg/mXCenfP9kk). Bugs: [GitHub issues](https://github.com/Dave-Swagten/medaltv-linux/issues).
+
+> [!WARNING]
+> This project is not made, endorsed or supported by Medal. It runs Medal's app in a modified way, which may go
+> against [Medal's Terms](https://medal.tv/terms), under which Medal can suspend or delete accounts. Use it at
+> your own risk. A Medal update can break it; please report that here, not to Medal's support.
 
 Medal's app is Electron. `install.sh` downloads Medal's official Windows release from Medal's own
 update feed, runs its app code on Linux Electron of the same version, and swaps the few
@@ -8,8 +16,9 @@ Windows-only parts for Linux ones. **This repo contains none of Medal's files**;
 Medal's is downloaded from Medal on your machine.
 
 What works: signing in, your library, editing, uploading, and importing clips from any recorder.
-What doesn't: Medal's own recorder, in-game overlay and game detection, which are Windows-only.
-Record with [gpu-screen-recorder](https://git.dec05eba.com/gpu-screen-recorder/about/) instead (below).
+What doesn't: Medal's own recorder, in-game overlay and detecting the game you're playing, which are Windows-only.
+Record with [gpu-screen-recorder](https://git.dec05eba.com/gpu-screen-recorder/about/) instead (below); clips get
+their game from their file name.
 
 ## Install
 
@@ -68,8 +77,6 @@ pkill -SIGUSR1 -f gpu-screen-recorder   # save a clip; bind this to a hotkey
   without keyring encryption, as Chrome does in that case.
 - Uninstall: `./install.sh --uninstall`. Your Medal data (`~/.config/Medal`) and clips (`~/Videos/Medal`,
   imported ones in `~/Videos/Medal/Imports`) stay.
-- Medal's terms likely forbid modifying their app. Use this for yourself; this project is not
-  affiliated with Medal.
 
 ## Development
 
@@ -80,3 +87,7 @@ window buttons (which Medal only has on Windows) before starting Medal (or Medal
 ```sh
 python3 -m unittest discover -s tests
 ```
+
+## License
+
+[GPL-3.0](LICENSE), like MedalMod. Medal itself is Medal B.V.'s and is not covered by this license.
