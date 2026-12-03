@@ -47,6 +47,16 @@ test("the patches match Medal's code", { skip: !asar || !existsSync(asar) }, () 
     const modes = r.UI_PATCHES["chunks/renderer-RecorderModes.js"][0];
     assert.ok(read("chunks/renderer-RecorderModes.js").replace(modes[1], modes[2]).includes("!1&&(0,"));
     assert.ok(r.qualityPage(read("chunks/renderer-Quality.js")).includes("(__medalLinuxGsr,{})"));
+    assert.ok(r.exposeGameLookup(main).endsWith(";globalThis.__medalLinuxGameId=Nme;") || /__medalLinuxGameId=\w+;$/.test(r.exposeGameLookup(main)));
+});
+
+test("Steam games: app ids and names", () => {
+    assert.equal(r.steamAppId(Buffer.from("HOME=/h\0SteamAppId=730\0X=1")), "730");
+    assert.equal(r.steamAppId("SteamGameId=1966720"), "1966720");
+    assert.equal(r.steamAppId("SteamAppId=0\0"), null);
+    assert.equal(r.steamAppId("NotSteamAppId=5"), null);
+    assert.deepEqual(r.vdfValues('"AppState"\n{\n\t"appid"\t\t"730"\n\t"name"\t\t"Counter-Strike 2"\n}', "name"), ["Counter-Strike 2"]);
+    assert.equal(r.exposeGameLookup("async function Nme(e){x(`/categories/search?${c}`)}"), "async function Nme(e){x(`/categories/search?${c}`)}\n;globalThis.__medalLinuxGameId=Nme;");
 });
 
 test("hotkeys and clip lengths", () => {
@@ -82,12 +92,12 @@ test("captured keys use Medal's names and turn back into the same accelerator", 
 
 test("gpu-screen-recorder's monitors and codecs", () => {
     const list = r.monitors("DP-1|2560x1440\nDP-2|1920x1080\n");
-    assert.deepEqual(r.monitorChoices(list),
-        [{ value: "DP-1", label: "DP-1 (2560x1440)" }, { value: "DP-2", label: "DP-2 (1920x1080)" }]);
-    assert.equal(r.captureTarget("", list), "DP-1");
-    assert.equal(r.captureTarget("screen", list), "DP-1");
+    assert.deepEqual(r.activeDisplays(list), [
+        { DeviceName: "DP-1", IsPrimaryScreen: true, Width: 2560, Height: 1440 },
+        { DeviceName: "DP-2", IsPrimaryScreen: false, Width: 1920, Height: 1080 }]);
+    assert.equal(r.captureTarget(null, list), "DP-1");
+    assert.equal(r.captureTarget("\\\\.\\DISPLAY1", list), "DP-1");
     assert.equal(r.captureTarget("DP-2", list), "DP-2");
-    assert.equal(r.captureTarget("portal", list), "portal");
     assert.deepEqual(r.medalResolution({ height: 1440 }), { width: 2560, height: 1440 });
     assert.deepEqual(r.medalResolution({ height: 1200 }), { width: 1920, height: 1080 });
     assert.deepEqual(r.medalCodecs("section=video_codecs\nh264\nh264_software\nhevc\nhevc_hdr\nav1\nsection=containers\nmp4\n"),
@@ -96,17 +106,15 @@ test("gpu-screen-recorder's monitors and codecs", () => {
 });
 
 test("gsrOptions keeps valid values and fills in defaults", () => {
-    const o = r.gsrOptions({ quality: "ultra", framerateMode: "nonsense", capture: "DP-2" });
-    assert.equal(o.quality, "ultra");
-    assert.equal(o.framerateMode, "vfr");
-    assert.equal(o.capture, "DP-2");
-    assert.equal(o.replayStorage, "ram");
+    const o = r.gsrOptions({ quality: "ultra", colorRange: "nonsense", capture: "DP-2" });
+    assert.deepEqual(o, { quality: "ultra", colorRange: "limited", audioCodec: "opus" });
 });
 
 test("gsrArgs follows Medal's settings and the gpu-screen-recorder options", () => {
     const where = { outputDir: "/clips", ipcSocket: "/run/gsr.sock" };
     const args = r.gsrArgs({ TargetFPS: 144, Bitrate: 25, Codec: "H265", MicEnabled: false, Resolution: { width: 1280, height: 720 },
-        Hotkeys: { hotkeys: [{ action: "clip;length=120", inputs: "F8" }] } }, { capture: "DP-1" },
+        MonitorDeviceName: "DP-1", FpsMode: "CFR", InMemoryBuffer: false, ShowCursor: false,
+        Hotkeys: { hotkeys: [{ action: "clip;length=120", inputs: "F8" }] } }, {},
         { ...where, monitors: [{ name: "DP-1", width: 2560, height: 1440 }] });
     const get = (a, flag) => a[a.indexOf(flag) + 1];
     assert.equal(get(args, "-w"), "DP-1");
@@ -116,10 +124,13 @@ test("gsrArgs follows Medal's settings and the gpu-screen-recorder options", () 
     assert.equal(get(args, "-k"), "hevc");
     assert.equal(get(args, "-bm"), "cbr");
     assert.equal(get(args, "-q"), "25000");
-    assert.equal(get(args, "-a"), "default_output");
+    assert.equal(get(args, "-a"), "default_output|default_input");
+    assert.equal(get(args, "-fm"), "cfr");
+    assert.equal(get(args, "-replay-storage"), "disk");
+    assert.equal(get(args, "-cursor"), "no");
     assert.equal(get(args, "-o"), "/clips");
     assert.equal(get(args, "-ipc"), "/run/gsr.sock");
-    const other = r.gsrArgs({ Encoder: "CPU", Codec: "AV1" }, { quality: "very_high", audioCodec: "opus", framerateMode: "cfr" }, where);
+    const other = r.gsrArgs({ Encoder: "CPU", Codec: "AV1" }, { quality: "very_high", audioCodec: "opus" }, where);
     assert.equal(get(other, "-w"), "screen");
     const native = r.gsrArgs({ Resolution: { width: 2560, height: 1440 } }, {}, { ...where, monitors: [{ name: "DP-1", width: 3440, height: 1440 }] });
     assert.ok(!native.includes("-s"));
@@ -129,7 +140,9 @@ test("gsrArgs follows Medal's settings and the gpu-screen-recorder options", () 
     assert.equal(get(other, "-bm"), "qp");
     assert.equal(get(other, "-q"), "very_high");
     assert.equal(get(other, "-ac"), "opus");
-    assert.equal(get(other, "-fm"), "cfr");
+    assert.equal(get(other, "-fm"), "vfr");
+    assert.equal(get(other, "-replay-storage"), "ram");
+    assert.equal(get(other, "-cursor"), "yes");
     assert.ok(!other.includes("-s"));
 });
 

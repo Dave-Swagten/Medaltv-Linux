@@ -17,8 +17,8 @@ Medal's is downloaded from Medal on your machine.
 
 What works: signing in, your library, editing, uploading, and **recording clips with Medal's clip hotkey**, using
 [gpu-screen-recorder](https://git.dec05eba.com/gpu-screen-recorder/about/) in place of Medal's Windows recorder.
-What doesn't (yet): the in-game overlay, detecting the game you're playing (clips go under Screen Recording), long
-recordings and screenshots.
+What doesn't (yet): the in-game overlay, detecting games that don't come from Steam (their clips go under Screen
+Recording), long recordings and screenshots.
 
 ## Install
 
@@ -50,19 +50,26 @@ seconds by default). `recorder.js` stands in for Medal's Windows recorder: Medal
 gpu-screen-recorder recording in the background, and each clip goes straight into your library, saved in
 `~/Videos/Medal/Clips/Screen Recording`.
 
+While a Steam game runs (native or through Proton), Medal shows it as the game you're playing and files your clips
+under it. The game is found by the `SteamAppId` its processes carry, named from your Steam library, and matched to
+Medal's games the way Medal matches imported clips.
+
 - **Capture Hotkeys**: set clip hotkeys and lengths as on Windows; click a hotkey and press the new keys. Mouse
   buttons, long recording, bookmarks and screenshots don't work yet.
 - **Recorder Settings**: Manual capture or Recording off. Medal's other options there (recording whole game
   sessions, game switching, screenshots, game detection) need its Windows recorder and are hidden.
 - **Quality**: Medal's presets and custom resolution, frame rate and bitrate, Video Encoder (GPU or CPU) and the
-  codecs gpu-screen-recorder supports on your GPU. Under them, gpu-screen-recorder's own options: which monitor (or
-  your desktop's dialog), constant bitrate or constant quality, frame rate mode, color range, audio codec, replay
-  buffer in memory or on disk, and the cursor (saved in `~/.config/medaltv-linux/recorder.json`). The first time,
-  these are set to gpu-screen-recorder's own defaults: your first monitor at its resolution, 60 fps, a constant
-  40 Mbps, H264 and Opus (Medal's are 720p and 10 Mbps). A resolution as tall as the monitor records it as it is.
-- **Audio**: your default output, plus your default microphone unless the microphone is off in Medal.
-- **Uploads**: Medal's default, "When my game closes", uploads a clip right away when no game is running, which is
-  always the case for now (detecting the game isn't done yet). Pick **Never** to keep clips local.
+  codecs gpu-screen-recorder supports on your GPU. Under them, gpu-screen-recorder's own options: constant bitrate
+  or constant quality, color range and audio codec (saved in `~/.config/medaltv-linux/recorder.json`). The first
+  time, these are set to gpu-screen-recorder's own defaults: your first monitor at its resolution, 60 fps, a
+  constant 40 Mbps, H264 and Opus (Medal's are 720p and 10 Mbps). A resolution as tall as the monitor records it as
+  it is.
+- **Screen Recording**: Monitor Selection picks the monitor (the first one if none is picked).
+- **Advanced**: Recording Buffer (memory or disk), Framerate Mode (VFR or CFR) and Show Mouse Cursor.
+- **Audio**: what you hear (your default output) and your microphone (your default input), as one track; the page
+  says so instead of Medal's per-app and microphone options. Pick the devices in your desktop's sound settings.
+- **Uploads**: with Medal's default, "When my game closes", clips upload when your game closes, or right away when
+  no game was detected. Pick **Never** to keep clips local.
 - On Wayland the hotkeys go through your desktop's global shortcuts (the GlobalShortcuts portal: KDE Plasma, GNOME
   and others); the first time, it may ask you to allow them. A hotkey changed in Medal changes there too (KDE: System
   Settings › Shortcuts › Medal). On X11 Medal grabs the keys itself.

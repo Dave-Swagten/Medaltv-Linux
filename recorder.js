@@ -40,30 +40,53 @@ function patchRecorder(code) {
         if (next === out) failed.push(name);
         out = next;
     }
-    return failed.length ? { code, failed } : { code: out, failed };
+    return failed.length ? { code, failed } : { code: exposeGameLookup(out), failed };
+}
+
+const GAME_LOOKUP = "__medalLinuxGameId";
+/**
+ * Medal finds the game of an imported clip from its name (searching Medal's games); this makes that function
+ * globalThis.__medalLinuxGameId(name) → game id or null, for naming a running game. Without it, games aren't detected.
+ */
+function exposeGameLookup(code) {
+    const at = code.indexOf("`/categories/search?${");
+    const start = code.lastIndexOf("async function ", at);
+    const name = start >= 0 && at - start < 1500 && code.slice(start).match(/^async function (\w+)\(\w+\)\{/)?.[1];
+    return name ? `${code}\n;globalThis.${GAME_LOOKUP}=${name};` : code;
+}
+
+// --- running games: Steam's (native or Proton), which carry their app id in SteamAppId ---
+
+const STEAM_ROOTS = [".local/share/Steam", ".steam/steam", ".var/app/com.valvesoftware.Steam/.local/share/Steam"];
+const STEAM_TOOLS = /^(Proton|Steam Linux Runtime|Steamworks Common|SteamVR)/i;
+
+/** The "key" "value" pairs of one level of a Steam .vdf/.acf file, wherever they are */
+function vdfValues(text, key) {
+    return [...String(text).matchAll(new RegExp(`"${key}"\\s+"((?:[^"\\\\]|\\\\.)*)"`, "g"))].map(m => m[1].replace(/\\\\(.)/g, "$1"));
+}
+
+/** Steam app ids in the environment of a process (SteamAppId, or SteamGameId), or null */
+function steamAppId(environ) {
+    const m = String(environ).match(/(?:^|\0)Steam(?:App|Game)Id=(\d+)(?:\0|$)/);
+    return m && m[1] !== "0" ? m[1] : null;
 }
 
 // --- gpu-screen-recorder's own options, on Medal's Quality page ---
 
 // Defaults are gpu-screen-recorder's (as its own app sets up replays): 60 fps, a constant 40 Mbps, the monitor's own
-// resolution, H264, variable frame rate, limited color range, Opus audio, the cursor, the replay in memory.
+// resolution, H264, variable frame rate, limited color range, Opus audio, the cursor, the replay in memory. Medal has
+// its own settings for the monitor (Screen Recording), frame rate mode, buffer and cursor (Advanced); those are used.
 
-/** Options Medal's settings don't have; "capture" is "" for the first monitor, and its choices are the monitors */
+/** Options Medal's settings don't have */
 const GSR_FIELDS = [
-    { key: "capture", label: "Monitor", default: "", choices: [{ value: "portal", label: "Ask with the desktop's dialog" }] },
     { key: "quality", label: "Bitrate", default: "medal", choices: [
         { value: "medal", label: "Constant: Medal's bitrate" },
         { value: "high", label: "Constant quality: high" },
         { value: "very_high", label: "Constant quality: very high" },
         { value: "ultra", label: "Constant quality: ultra" },
     ] },
-    { key: "framerateMode", label: "Frame rate mode", default: "vfr", choices: [
-        { value: "vfr", label: "Variable" }, { value: "cfr", label: "Constant" }, { value: "content", label: "Match the content" },
-    ] },
     { key: "colorRange", label: "Color range", default: "limited", choices: [{ value: "limited", label: "Limited" }, { value: "full", label: "Full" }] },
     { key: "audioCodec", label: "Audio codec", default: "opus", choices: [{ value: "aac", label: "AAC" }, { value: "opus", label: "Opus" }] },
-    { key: "replayStorage", label: "Replay buffer in", default: "ram", choices: [{ value: "ram", label: "Memory" }, { value: "disk", label: "Disk" }] },
-    { key: "cursor", label: "Record the cursor", default: "yes", choices: [{ value: "yes", label: "Yes" }, { value: "no", label: "No" }] },
 ];
 
 /** Saved gpu-screen-recorder options, with defaults for what's missing or no longer valid */
@@ -71,7 +94,7 @@ function gsrOptions(saved = {}, fields = GSR_FIELDS) {
     const out = {};
     for (const f of fields) {
         const v = saved[f.key];
-        out[f.key] = f.choices.some(c => c.value === v) || (f.key === "capture" && typeof v === "string") ? v : f.default;
+        out[f.key] = f.choices.some(c => c.value === v) ? v : f.default;
     }
     return out;
 }
@@ -84,14 +107,14 @@ function monitors(listOutput) {
     });
 }
 
-/** The monitors as choices of the Monitor option */
-function monitorChoices(list) {
-    return list.map(m => ({ value: m.name, label: m.width ? `${m.name} (${m.width}x${m.height})` : m.name }));
+/** The monitors as Medal's recorder lists them (for Screen Recording › Monitor Selection) */
+function activeDisplays(list) {
+    return list.map((m, i) => ({ DeviceName: m.name, IsPrimaryScreen: i === 0, Width: m.width, Height: m.height }));
 }
 
-/** What to record: the chosen monitor if it's there, the desktop's dialog, or else the first monitor */
+/** What to record: the chosen monitor if it's there, or else the first monitor */
 function captureTarget(capture, list) {
-    if (capture === "portal" || list.some(m => m.name === capture)) return capture;
+    if (list.some(m => m.name === capture)) return capture;
     return list[0]?.name ?? "screen";
 }
 
@@ -210,7 +233,7 @@ function gsrArgs(settings, options, { outputDir, ipcSocket, monitors: list = [] 
     const lengths = hotkeys(settings).map(h => clipLength(h.action)).filter(n => n !== null);
     const seconds = Math.min(Math.max(30, ...lengths), 600);
     const cpu = settings.Encoder === "CPU";
-    const capture = captureTarget(o.capture, list);
+    const capture = captureTarget(settings.MonitorDeviceName, list);
     const monitor = list.find(m => m.name === capture);
     // Medal's resolution is a limit (720p of a 1440p screen); as tall as the monitor or more is its own size, which
     // keeps an ultrawide monitor's shape
@@ -221,16 +244,17 @@ function gsrArgs(settings, options, { outputDir, ipcSocket, monitors: list = [] 
         "-c", "mp4",
         "-f", String(fps),
         "-r", String(seconds),
-        "-replay-storage", o.replayStorage,
+        "-replay-storage", settings.InMemoryBuffer === false ? "disk" : "ram",
         ...(scale ? ["-s", `${res.width}x${res.height}`] : []),
         "-encoder", cpu ? "cpu" : "gpu",
         "-k", cpu ? "h264" : CODECS[String(settings.Codec ?? "").toUpperCase()] ?? "auto",
         ...(o.quality === "medal" ? ["-bm", "cbr", "-q", String(Math.round(mbps * 1000))] : ["-bm", "qp", "-q", o.quality]),
-        "-fm", o.framerateMode,
+        "-fm", String(settings.FpsMode).toUpperCase() === "CFR" ? "cfr" : "vfr",
         "-cr", o.colorRange,
         "-ac", o.audioCodec,
-        "-a", settings.MicEnabled === false ? "default_output" : "default_output|default_input",
-        "-cursor", o.cursor,
+        // what you hear and your microphone, as one track (the Audio page says so)
+        "-a", "default_output|default_input",
+        "-cursor", settings.ShowCursor === false ? "no" : "yes",
         "-v", "no",
         "-fallback-cpu-encoding", "yes",
         "-ipc", ipcSocket,
@@ -241,7 +265,8 @@ function gsrArgs(settings, options, { outputDir, ipcSocket, monitors: list = [] 
 // --- Medal's settings pages ---
 
 // Recorder Settings: manual capture or off (no whole-session recording), and none of the Windows recorder's sections
-// (game switching, screenshots, game detection). Quality: no GPU picker (gpu-screen-recorder records on the GPU of
+// (game switching, screenshots, game detection). Audio: what is recorded, instead of per-app and microphone options
+// the recorder doesn't have. Quality: no GPU picker (gpu-screen-recorder records on the GPU of
 // the monitor), and gpu-screen-recorder's options under Encoder and Codec.
 const UI_PATCHES = {
     "chunks/renderer-RecorderModes.js": [
@@ -251,6 +276,12 @@ const UI_PATCHES = {
         ["only the recording mode", /(\(0,(\w+)\.jsx\)\(\w+,\{\}\)),\(0,\2\.jsx\)\(\w+,\{\}\),\(0,\2\.jsx\)\(\w+,\{\}\),\(0,\2\.jsx\)\(\w+,\{\}\)\]\}\);export\{/, "$1]});export{"],
     ],
     "chunks/renderer-Quality.js": [["gpu-screen-recorder options", qualityPage]],
+    "chunks/renderer-Audio.js": [
+        ["what is recorded", /,\(0,(\w+)\.jsx\)\(\w+,\{\}\),\(0,\1\.jsx\)\(\w+,\{\}\)\]\}\);export\{/,
+            `,(0,$1.jsx)("div",{className:"flex flex-col gap-2 rounded-lg bg-neutral-0/4 p-4 text-sm",children:[`
+            + `(0,$1.jsx)("span",{className:"font-medium text-foreground-0",children:"Your speakers and your microphone"}),`
+            + `(0,$1.jsx)("span",{className:"text-foreground-300",children:"On Linux, clips record what you hear (your default output) and your microphone (your default input) together. Pick those devices and their volume in your desktop's sound settings."})]})]});export{`],
+    ],
 };
 
 /** The Quality page with gpu-screen-recorder's options, which it gets from and saves to the recorder */
@@ -409,7 +440,8 @@ function install() {
             clipLocation: file,
             clipType: "clip",
             captureType: "monitor",
-            gameCategoryId: SCREEN_RECORDING,
+            gameCategoryId: game?.categoryId ?? SCREEN_RECORDING,
+            ...(game ? { processName: game.processName } : {}),
             createdAt: Date.now(),
             metadata: { triggerType: "Hotkey", clipDurationSec: seconds, exportStatsDuration: seconds },
         });
@@ -512,13 +544,9 @@ function install() {
 
     async function findMonitors() {
         screens = monitors(await gsrQuery("--list-monitors"));
-        fields = GSR_FIELDS.map(f => f.key === "capture" ? { ...f, choices: [...monitorChoices(screens), ...f.choices] } : f);
+
     }
-    /** The options for Medal's Quality page; the Monitor shows the one being recorded */
-    const optionValues = () => {
-        const values = gsrOptions(options, fields);
-        return { ...values, capture: captureTarget(values.capture, screens) };
-    };
+    const optionValues = () => gsrOptions(options, fields);
     async function recorderOptions() {
         await findMonitors();
         return { fields, values: optionValues() };
@@ -536,10 +564,76 @@ function install() {
         if (options.defaultsSet) return;
         const update = ipcMain._invokeHandlers?.get("setting:updateBulk");
         if (!update) return warn("could not set gpu-screen-recorder's defaults: Medal's settings changed");
-        const defaults = medalDefaults(screens.find(m => m.name === captureTarget("", screens)));
+        const defaults = medalDefaults(screens.find(m => m.name === captureTarget(medal.MonitorDeviceName, screens)));
         await update({}, defaults);
         saveOptions({ defaultsSet: 1 });
         log("set gpu-screen-recorder's defaults:", JSON.stringify(defaults));
+    }
+
+    // Running games. Medal shows the game it's told about (its "waiting for game" box, the game's settings, its
+    // clips under the game) and uploads clips after the game ends if Uploads is "When my game closes".
+    let game = null, gameTimer = null;
+    const home = app.getPath("home");
+    const steamLibraries = () => {
+        const libs = new Set();
+        for (const root of STEAM_ROOTS) {
+            try { vdfValues(fs.readFileSync(path.join(home, root, "steamapps", "libraryfolders.vdf"), "utf8"), "path").forEach(p => libs.add(p)); } catch {}
+        }
+        return [...libs];
+    };
+    const steamName = appId => {
+        for (const lib of steamLibraries()) {
+            try { return vdfValues(fs.readFileSync(path.join(lib, "steamapps", `appmanifest_${appId}.acf`), "utf8"), "name")[0] ?? null; } catch {}
+        }
+        return null;
+    };
+    /** Running Steam games: app id → a process name */
+    function runningSteamGames() {
+        const out = new Map();
+        let pids = [];
+        try { pids = fs.readdirSync("/proc").filter(p => /^\d+$/.test(p)); } catch { return out; }
+        for (const pid of pids) {
+            let id;
+            try { id = steamAppId(fs.readFileSync(`/proc/${pid}/environ`)); } catch { continue; }
+            if (!id) continue;
+            let comm = "";
+            try { comm = fs.readFileSync(`/proc/${pid}/comm`, "utf8").trim(); } catch {}
+            // the game's own process rather than Steam's launch helpers
+            if (!out.has(id) || /\.exe$/i.test(comm) || !/^(reaper|steam|pv-|pressure|srt-|proton|python|wine|bwrap|sh|bash)/i.test(comm)) out.set(id, comm);
+        }
+        return out;
+    }
+    const unknown = new Set(); // app ids with no Medal game (tools, or not in Medal's list)
+    async function checkGames() {
+        const running = runningSteamGames();
+        if (game && running.has(game.appId)) return;
+        if (game) {
+            const ended = game;
+            game = null;
+            log(`game ended: ${ended.categoryName}`);
+            await call("gameState", { contexts: [], sessionId: ended.sessionId }).catch(() => {});
+            await call("gameEnded", { categoryId: ended.categoryId, categoryName: ended.categoryName }).catch(() => {});
+        }
+        const lookup = globalThis[GAME_LOOKUP];
+        if (!lookup) return;
+        for (const [appId, processName] of running) {
+            if (unknown.has(appId)) continue;
+            const name = steamName(appId);
+            const categoryId = name && !STEAM_TOOLS.test(name) ? await lookup(name).catch(() => null) : null;
+            if (!categoryId) { unknown.add(appId); if (name && !STEAM_TOOLS.test(name)) log(`"${name}" isn't one of Medal's games`); continue; }
+            game = { appId, categoryId, categoryName: name, processName, sessionId: randomUUID() };
+            log(`game started: ${name} (Steam ${appId}, Medal ${categoryId})`);
+            await call("gameStarted", { categoryId, categoryName: name }).catch(e => warn("gameStarted:", e.message));
+            await call("gameState", { sessionId: game.sessionId,
+                contexts: [{ type: "CATEGORY", externalId: categoryId, metadata: { recording: recording() } }] }).catch(e => warn("gameState:", e.message));
+            return;
+        }
+    }
+    function watchGames(on) {
+        clearInterval(gameTimer);
+        gameTimer = on ? setInterval(() => checkGames().catch(e => warn("game detection:", e.message)), 5000) : null;
+        if (on) checkGames().catch(e => warn("game detection:", e.message));
+        else game = null;
     }
 
     /** Tells Medal which encoders and codecs there are, for its Quality page */
@@ -564,6 +658,7 @@ function install() {
             case "startHotkeyListening": return startCapture();
             case "stopHotkeyListening": return stopCapture();
             case "linuxRecorderOptions": return recorderOptions();
+            case "activeDisplays": return findMonitors().then(() => activeDisplays(screens));
             case "linuxSetRecorderOption": return setRecorderOption(params);
         }
     }
@@ -582,6 +677,7 @@ function install() {
                 await setDefaults().catch(e => warn("could not set gpu-screen-recorder's defaults:", e.message));
                 await call("recordingReady");
                 await reportCapabilities();
+                watchGames(true);
             } catch (e) { warn("could not set up with Medal:", e.message); }
         };
         socket.onmessage = async ev => {
@@ -602,6 +698,7 @@ function install() {
         socket.onclose = ev => {
             log(`disconnected from Medal (${ev.code} ${ev.reason})`);
             ws = null;
+            watchGames(false);
             stopGsr();
             capturing?.();
             capturing = null;
@@ -618,7 +715,7 @@ function install() {
 }
 
 module.exports = {
-    HOOK, PATCHES, UI_PATCHES, GSR_FIELDS, patchRecorder, qualityPage, applySettings, hotkeys, clipLength, accelerator,
-    keyName, heldModifiers, gsrOptions, gsrArgs, monitors, monitorChoices, captureTarget, medalResolution, medalDefaults,
+    HOOK, PATCHES, exposeGameLookup, vdfValues, steamAppId, UI_PATCHES, GSR_FIELDS, patchRecorder, qualityPage, applySettings, hotkeys, clipLength, accelerator,
+    keyName, heldModifiers, gsrOptions, gsrArgs, monitors, activeDisplays, captureTarget, medalResolution, medalDefaults,
     medalCodecs, install,
 };
