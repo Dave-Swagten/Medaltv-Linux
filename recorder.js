@@ -471,14 +471,17 @@ function install() {
     };
 
     // Sound Alerts › Clip Saved: Medal's clip sound, played when the hotkey is pressed (on Windows its recorder does
-    // this). Medal's sounds come with it, except "Default", which comes with its Windows recorder: that one is "pop".
+    // this). Medal's sounds come with it, except "Default", which comes with its Windows recorder: install.sh saves
+    // that one next to the app (clip-sound.wav); without it, "pop" plays.
     const soundDir = path.join(process.resourcesPath, "_app.asar.unpacked", "src", "assets", "sound-alerts");
+    const defaultSound = path.join(process.resourcesPath, "..", "..", "clip-sound.wav");
     const player = ["pw-play", "paplay", "aplay"].find(onPath);
     async function clipSound() {
         const [all, clipSaved, sound, custom, volume] = await Promise.all(
             ["GlobalSoundAlerts", "ClipSavedSoundAlerts", "ClipSound", "ClipSoundPath", "AudioNotificationVolume"].map(setting));
         if (all === false || clipSaved === false || !player) return;
-        const file = sound === "custom" ? custom : path.join(soundDir, `${sound && sound !== "default" ? sound : "pop"}.wav`);
+        const file = sound === "custom" ? custom : sound && sound !== "default" ? path.join(soundDir, `${sound}.wav`)
+            : fs.existsSync(defaultSound) ? defaultSound : path.join(soundDir, "pop.wav");
         if (!file || !fs.existsSync(file)) return;
         const v = Math.max(0, Math.min(150, Number(volume ?? 100))) / 100; // Medal's volume goes to 150%
         const args = player === "pw-play" ? ["--volume", String(v), file] : player === "paplay" ? [`--volume=${Math.round(v * 65536)}`, file] : [file];

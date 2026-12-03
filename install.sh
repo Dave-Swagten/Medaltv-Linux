@@ -81,6 +81,14 @@ if [ "$update" = 0 ] && ! has_gsr; then install_gsr; fi
 
 # --- what is the newest release? ---
 mkdir -p "$DATA" "$CACHE"
+# --- Medal's clip sound: Windows' recorder plays it, so it comes with that recorder, not with Medal. recorder.js plays
+# it; only its file is read from the recorder's zip (about 3 MB), once ---
+if [ ! -s "$DATA/clip-sound.wav" ]; then
+    mkdir -p "$DATA"
+    python3 "$here/medalpkg.py" clipsound "$DATA/clip-sound.wav" 2>/dev/null \
+        || echo "Could not get Medal's clip sound; clips play Medal's \"Pop\" for now (run install.sh again to retry)" >&2
+fi
+
 read -r medal_ver medal_file medal_sha < <(curl -fsSL "$FEED/releases.production.json" | python3 "$here/medalpkg.py" newest)
 
 mm_tag=""
