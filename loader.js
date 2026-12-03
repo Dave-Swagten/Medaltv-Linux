@@ -19,6 +19,63 @@ Module._load = function (request, ...rest) {
     return Object.hasOwn(stubs, request) ? stubs[request] : load.call(this, request, ...rest);
 };
 
+// Medal's tray and window buttons exist only for Windows (and macOS, which uses its own buttons). Its frameless
+// window then has no close/minimise/maximise on Linux, and closing it hides it with no tray to bring it back.
+// These edits to Medal's code turn the Windows behaviour on; each is matched by its text, so a Medal update
+// that changes one only skips that edit (logged) and Medal still starts.
+const fixes = {
+    "main.min.js": [
+        ["tray", /(\w+)=process\.platform==="win32"\|\|process\.platform==="darwin"(?=,)/, "$1=!0"],
+        // the colour icon Windows uses; macOS's is a black template image that KDE would show as-is
+        ["tray icon", /process\.platform==="win32"\?(\w+\.nativeImage\.createFromDataURL)/, "!0?$1"],
+        ["tray click", 'process.platform==="win32"&&this._show()', "this._show()"],
+    ],
+    "renderer.min.js": [
+        ["window buttons", /(\w+)=MedalEnv\.platform==="win32",/, "$1=!0,"],
+        // macOS maximises by going kiosk; use Windows' maximise/restore instead
+        ["maximise", /if\(MedalEnv\.platform==="win32"\)(\{if\(\w+\)\{await this\.onRestoreDown\(\))/, "if(!0)$1"],
+    ],
+};
+function applyFixes(file, code) {
+    const applied = [];
+    for (const [name, find, replace] of fixes[file]) {
+        const fixed = code.replace(find, replace);
+        if (fixed === code) console.warn(`[medal-linux] Medal changed; could not apply the ${name} fix to ${file}`);
+        else applied.push(name);
+        code = fixed;
+    }
+    if (applied.length) console.log(`[medal-linux] Fixed ${file} for Linux (${applied.join(", ")})`);
+    return code;
+}
+
+// main process: Medal's main.min.js is require()d from _app.asar
+const compile = Module.prototype._compile;
+Module.prototype._compile = function (content, filename) {
+    if (filename.endsWith(path.join("_app.asar", "main.min.js"))) content = applyFixes("main.min.js", content);
+    return compile.call(this, content, filename);
+};
+
+// renderer: Medal serves its UI through its own file:// handler; wrap it to edit renderer.min.js on the way.
+// electron's `protocol` is a Proxy onto the default session, so hand Medal (and MedalMod, which wraps it the
+// same way) a protocol whose handle() wraps the file handler.
+const electron = require("electron");
+const protocol = new Proxy(electron.protocol, {
+    get(target, prop) {
+        if (prop !== "handle") return Reflect.get(target, prop);
+        return (scheme, handler) => target.handle(scheme, scheme !== "file" ? handler : async req => {
+            const res = await handler(req);
+            if (!res.ok || !decodeURIComponent(new URL(req.url).pathname).endsWith("_app.asar/renderer.min.js")) return res;
+            const headers = new Headers(res.headers);
+            headers.delete("content-length");
+            return new Response(applyFixes("renderer.min.js", await res.text()), { status: res.status, statusText: res.statusText, headers });
+        });
+    },
+});
+// exports can't be assigned over (silently), only deleted and redefined
+const electronModule = require.cache[require.resolve("electron")];
+delete electronModule.exports;
+electronModule.exports = { ...electron, protocol };
+
 // Medal stores your login with safeStorage and refuses to sign in without it. With no desktop keyring
 // (WSL, bare window managers) Electron only allows its plain-text store if the app opts in, as Chrome does.
 // Registered before Medal's own whenReady, so this runs first.

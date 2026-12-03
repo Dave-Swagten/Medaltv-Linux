@@ -25,7 +25,7 @@ git clone https://github.com/Dave-Swagten/medaltv-linux && cd medaltv-linux
 
 Start Medal from your app menu, or run `medaltv`.
 
-MedalMod comes from MedalMod's latest GitHub release. `./install.sh --no-medalmod` skips it
+MedalMod comes from MedalMod's latest GitHub release, which is built from its `main` branch. `./install.sh --no-medalmod` skips it
 (delete `~/.local/share/medaltv-linux/no-medalmod` to undo).
 
 ## Updates
@@ -36,7 +36,8 @@ either has a new version. Medal's own updater is turned off. Run `./install.sh` 
 ## Recording clips
 
 MedalMod's **ClipFolderImport** plugin (on by default here) adds every video saved into
-`~/Videos/MedalImport` to your Medal library. For example, with gpu-screen-recorder keeping the last
+`~/Videos/MedalImport` to your Medal library, then deletes it from that folder (Medal keeps its own copy in
+`~/Videos/Medal/Imports`; turn this off in the plugin's settings). For example, with gpu-screen-recorder keeping the last
 30 seconds in memory:
 
 ```sh
@@ -61,7 +62,8 @@ and Medal files it under that game and time.
 ## Development
 
 `install.sh` does the work; `medalpkg.py` reads Medal's package feed and packages; `loader.js`
-becomes `resources/app/index.js` and stubs the Windows-only modules before starting Medal (or MedalMod).
+becomes `resources/app/index.js`, stubs the Windows-only modules and turns on Medal's Windows tray icon and
+window buttons (which Medal only has on Windows) before starting Medal (or MedalMod).
 
 ```sh
 python3 -m unittest discover -s tests
