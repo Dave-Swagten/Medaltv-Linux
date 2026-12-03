@@ -71,6 +71,9 @@ Medal's games the way Medal matches imported clips.
 - **Advanced**: Recording Buffer (memory or disk), Framerate Mode (VFR or CFR) and Show Mouse Cursor.
 - **Audio**: what you hear (your default output) and your microphone (your default input), as one track; the page
   says so instead of Medal's per-app and microphone options. Pick the devices in your desktop's sound settings.
+- **When you clip**: Medal's clip sound plays (Sound Alerts: on/off, which sound, a custom file, volume; "Default"
+  is Medal's "Pop", since the real one comes with Medal's Windows recorder) and a desktop notification says the clip
+  was saved, if Notifications › Enable Desktop Notifications is on. Medal's in-game overlay is Windows-only.
 - **Windows OS Settings**: Automatic Startup adds Medal to your desktop's autostart (`~/.config/autostart`); Game
   Mode, administrator and GPU scheduling options are hidden. Sound Alerts only lists the sounds that can play.
 - **Uploads**: set to **Never** the first time, so clips stay on your PC until you upload them. Medal's own default,

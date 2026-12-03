@@ -337,7 +337,7 @@ function qualityPage(code) {
 
 /** Sets the recorder up in Medal's main process; call before Medal's code loads */
 function install() {
-    const { app, globalShortcut, webContents, ipcMain } = require("electron");
+    const { app, globalShortcut, webContents, ipcMain, Notification, BrowserWindow } = require("electron");
     const portal = require("./portal.js");
     const fs = require("fs");
     const path = require("path");
@@ -464,9 +464,51 @@ function install() {
         sock.on("error", reject);
     });
 
+    /** One of Medal's settings, as its settings pages have it */
+    const setting = async key => {
+        const get = ipcMain._invokeHandlers?.get("setting:get");
+        try { return get ? await get({}, key) : medal[key]; } catch { return medal[key]; }
+    };
+
+    // Sound Alerts › Clip Saved: Medal's clip sound, played when the hotkey is pressed (on Windows its recorder does
+    // this). Medal's sounds come with it, except "Default", which comes with its Windows recorder: that one is "pop".
+    const soundDir = path.join(process.resourcesPath, "_app.asar.unpacked", "src", "assets", "sound-alerts");
+    const player = ["pw-play", "paplay", "aplay"].find(onPath);
+    async function clipSound() {
+        const [all, clipSaved, sound, custom, volume] = await Promise.all(
+            ["GlobalSoundAlerts", "ClipSavedSoundAlerts", "ClipSound", "ClipSoundPath", "AudioNotificationVolume"].map(setting));
+        if (all === false || clipSaved === false || !player) return;
+        const file = sound === "custom" ? custom : path.join(soundDir, `${sound && sound !== "default" ? sound : "pop"}.wav`);
+        if (!file || !fs.existsSync(file)) return;
+        const v = Math.max(0, Math.min(150, Number(volume ?? 100))) / 100; // Medal's volume goes to 150%
+        const args = player === "pw-play" ? ["--volume", String(v), file] : player === "paplay" ? [`--volume=${Math.round(v * 65536)}`, file] : [file];
+        spawn(player, args, { stdio: "ignore" }).on("error", () => {});
+    }
+
+    // Medal's in-game overlay (Windows only) says a clip was saved; here a desktop notification does, if Medal's
+    // Notifications › Enable Desktop Notifications is on. Clicking it opens Medal.
+    const icon = path.join(process.resourcesPath, "..", "..", "medal.png");
+    async function clipNotice(seconds) {
+        if ((await setting("AllowNotificationPopups")) === false || !Notification.isSupported()) return;
+        const n = new Notification({
+            title: "Clip saved",
+            body: `The last ${seconds} seconds${game ? ` of ${game.categoryName}` : ""}`,
+            silent: true,
+            ...(fs.existsSync(icon) ? { icon } : {}),
+        });
+        n.on("click", () => {
+            const win = BrowserWindow.getAllWindows().find(w => !w.isDestroyed() && w.getTitle() !== "" && !/overlay/i.test(w.getTitle())) ?? BrowserWindow.getAllWindows()[0];
+            win?.show();
+            win?.focus();
+        });
+        n.show();
+    }
+
     async function clip(seconds) {
+        clipSound().catch(() => {});
         const file = await saveReplay(seconds);
         log(`saved the last ${seconds} s to ${file}`);
+        clipNotice(seconds).catch(() => {});
         await call("contentCreate", {
             uuid: randomUUID(),
             clipLocation: file,
