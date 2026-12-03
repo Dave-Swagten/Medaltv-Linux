@@ -55,7 +55,9 @@ under it. The game is found by the `SteamAppId` its processes carry, named from 
 Medal's games the way Medal matches imported clips.
 
 - **Capture Hotkeys**: set clip hotkeys and lengths as on Windows; click a hotkey and press the new keys. Mouse
-  buttons, long recording, bookmarks and screenshots don't work yet.
+  buttons don't work yet. Long recording, bookmark and screenshot hotkeys and Voice Clipping are hidden (here and in
+  the top bar), as are the Video Overlays, Auto Clipping, Custom Game Settings and Overlay pages: the Linux recorder
+  can't do those.
 - **Recorder Settings**: Manual capture or Recording off. Medal's other options there (recording whole game
   sessions, game switching, screenshots, game detection) need its Windows recorder and are hidden.
 - **Quality**: Medal's presets and custom resolution, frame rate and bitrate, Video Encoder (GPU or CPU) and the
@@ -64,10 +66,13 @@ Medal's games the way Medal matches imported clips.
   time, these are set to gpu-screen-recorder's own defaults: your first monitor at its resolution, 60 fps, a
   constant 40 Mbps, H264 and Opus (Medal's are 720p and 10 Mbps). A resolution as tall as the monitor records it as
   it is.
-- **Screen Recording**: Monitor Selection picks the monitor (the first one if none is picked).
+- **Screen Recording**: Monitor Selection picks the monitor (the first one if none is picked). The options for
+  starting screen recording and switching to game capture are hidden: it always records the monitor.
 - **Advanced**: Recording Buffer (memory or disk), Framerate Mode (VFR or CFR) and Show Mouse Cursor.
 - **Audio**: what you hear (your default output) and your microphone (your default input), as one track; the page
   says so instead of Medal's per-app and microphone options. Pick the devices in your desktop's sound settings.
+- **Windows OS Settings**: Automatic Startup adds Medal to your desktop's autostart (`~/.config/autostart`); Game
+  Mode, administrator and GPU scheduling options are hidden. Sound Alerts only lists the sounds that can play.
 - **Uploads**: with Medal's default, "When my game closes", clips upload when your game closes, or right away when
   no game was detected. Pick **Never** to keep clips local.
 - On Wayland the hotkeys go through your desktop's global shortcuts (the GlobalShortcuts portal: KDE Plasma, GNOME

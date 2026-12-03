@@ -264,10 +264,16 @@ function gsrArgs(settings, options, { outputDir, ipcSocket, monitors: list = [] 
 
 // --- Medal's settings pages ---
 
-// Recorder Settings: manual capture or off (no whole-session recording), and none of the Windows recorder's sections
+// Also: no settings pages, hotkeys or rows for what it can't do (overlays, auto clipping, per-game settings, long
+// recording, bookmarks, screenshots, voice clipping). Recorder Settings: manual capture or off (no whole-session recording), and none of the Windows recorder's sections
 // (game switching, screenshots, game detection). Audio: what is recorded, instead of per-app and microphone options
 // the recorder doesn't have. Quality: no GPU picker (gpu-screen-recorder records on the GPU of
 // the monitor), and gpu-screen-recorder's options under Encoder and Codec.
+/** A renderer patch that hides parts of Medal's pages by their element ids (settings rows carry their anchor id) */
+const hideIds = ids => code => `document.head.append(Object.assign(document.createElement("style"),{textContent:${JSON.stringify(ids.map(i => `#${i}`).join(",") + "{display:none!important}")}}));${code}`;
+/** A patch that drops a settings page's link from the settings menu */
+const hideSettingsLink = (name, page) => [`no ${name} page`, new RegExp(`(\\(0,\\w+\\.jsx\\)\\(\\w+,\\{to:"/settings/${page}")`), "!1&&$1"];
+
 const UI_PATCHES = {
     "chunks/renderer-RecorderModes.js": [
         ["no whole-session recording", /!\w+&&(\(0,\w+\.jsx\)\(\w+,\{value:\w+\.FULL_SESSION)/, "!1&&$1"],
@@ -276,6 +282,32 @@ const UI_PATCHES = {
         ["only the recording mode", /(\(0,(\w+)\.jsx\)\(\w+,\{\}\)),\(0,\2\.jsx\)\(\w+,\{\}\),\(0,\2\.jsx\)\(\w+,\{\}\),\(0,\2\.jsx\)\(\w+,\{\}\)\]\}\);export\{/, "$1]});export{"],
     ],
     "chunks/renderer-Quality.js": [["gpu-screen-recorder options", qualityPage]],
+    // pages for what the recorder can't do: webcam/keyboard overlays, auto clipping, per-game settings
+    "chunks/renderer-SettingsLayout.js": [
+        hideSettingsLink("Video Overlays", "video-overlays"),
+        hideSettingsLink("Auto Clipping", "auto-clipping"),
+        hideSettingsLink("Custom Game Settings", "custom-game-settings"),
+    ],
+    // hotkeys: only clips (no long recording, bookmarks or screenshots), everywhere Medal lists them (the settings page,
+    // the top bar), and only Clip in Add Hotkey
+    "chunks/renderer-hotkeyConstants.js": [
+        ["only clip hotkeys", /(=\(\)=>\{const\{value:(\w+)\}=\w+\(\w+\.Hotkeys\);return Array\.isArray\(\2\)\?)\2(:\w+\})/,
+            '$1$2.filter(h=>String(h?.action).startsWith("clip"))$3'],
+    ],
+    "chunks/renderer-CaptureHotkeys.js": [
+        ["only Clip in Add Hotkey", /(,\w+=\w+\?(\w+)\.filter\(\w+=>!\w+\.has\(\w+\)\):\2)(,\w+=\w+=>\{const \w+=\w+===(\w+)\.CLIP\?)/,
+            "$1.filter(x=>x===$4.CLIP)$3"],
+    ],
+    "renderer.min.js": [
+        ["no Auto Clip in the top bar", /(=\(\{category:\w+,gameModeId:\w+,recorderMode:\w+\}\)=>\{)(const\[\w+,\w+\]=\(0,\w+\.useState\)\(!1\),\{value:\w+\}=\w+\(\w+\.ICYMIEnabled\))/,
+            "$1return null;$2"],
+        ["no Long Recording in the top bar", /(=\(\{category:\w+,recorderMode:\w+\}\)=>\{)(const\[\w+,\w+\]=\(0,\w+\.useState\)\(!1\),\{sessionHotkey:)/,
+            "$1return null;$2"],
+        // voice clipping (a Windows speech model), screen recording on start / switching to game capture (it's
+        // always the monitor), and sounds for bookmarks, screenshots, sessions and auto clips
+        ["hidden rows", hideIds(["voice-clipping", "screen-recording-on-app-start", "switch-to-game-recording-on-game-launch",
+            "bookmark-saved", "screenshot-saved", "session-started-and-stopped", "auto-clipping-sound-alerts"])],
+    ],
     "chunks/renderer-Audio.js": [
         ["what is recorded", /,\(0,(\w+)\.jsx\)\(\w+,\{\}\),\(0,\1\.jsx\)\(\w+,\{\}\)\]\}\);export\{/,
             `,(0,$1.jsx)("div",{className:"flex flex-col gap-2 rounded-lg bg-neutral-0/4 p-4 text-sm",children:[`
@@ -715,7 +747,7 @@ function install() {
 }
 
 module.exports = {
-    HOOK, PATCHES, exposeGameLookup, vdfValues, steamAppId, UI_PATCHES, GSR_FIELDS, patchRecorder, qualityPage, applySettings, hotkeys, clipLength, accelerator,
+    HOOK, PATCHES, hideIds, exposeGameLookup, vdfValues, steamAppId, UI_PATCHES, GSR_FIELDS, patchRecorder, qualityPage, applySettings, hotkeys, clipLength, accelerator,
     keyName, heldModifiers, gsrOptions, gsrArgs, monitors, activeDisplays, captureTarget, medalResolution, medalDefaults,
     medalCodecs, install,
 };

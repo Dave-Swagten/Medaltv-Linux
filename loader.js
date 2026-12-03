@@ -31,9 +31,15 @@ const fixes = {
         ["tray click", 'process.platform==="win32"&&this._show()', "this._show()"],
     ],
     "renderer.min.js": [
+        // Windows OS Settings: Game Mode, running as administrator and GPU scheduling are Windows-only
+        ["no Windows-only settings", code => `document.head.append(Object.assign(document.createElement("style"),{textContent:"#windows-advanced-settings{display:none!important}"}));${code}`],
         ["window buttons", /(\w+)=MedalEnv\.platform==="win32",/, "$1=!0,"],
         // macOS maximises by going kiosk; use Windows' maximise/restore instead
         ["maximise", /if\(MedalEnv\.platform==="win32"\)(\{if\(\w+\)\{await this\.onRestoreDown\(\))/, "if(!0)$1"],
+    ],
+    // the in-game overlay is Windows-only
+    "chunks/renderer-SettingsLayout.js": [
+        ["no Overlay page", /(\(0,\w+\.jsx\)\(\w+,\{to:"\/settings\/overlay")/, "!1&&$1"],
     ],
 };
 function applyFixes(file, code) {
@@ -47,6 +53,31 @@ function applyFixes(file, code) {
     }
     if (applied.length) console.log(`[medal-linux] Fixed ${file} for Linux (${applied.join(", ")})`);
     return code;
+}
+
+// Automatic Startup (Windows OS Settings): Electron's login items do nothing on Linux, so Medal's toggle writes an
+// XDG autostart entry instead, which runs what the app menu's medal.desktop runs (plus --hidden, to start in the tray)
+if (process.platform === "linux") {
+    const fs = require("fs");
+    const config = process.env.XDG_CONFIG_HOME || path.join(app.getPath("home"), ".config");
+    const data = process.env.XDG_DATA_HOME || path.join(app.getPath("home"), ".local", "share");
+    const entry = path.join(config, "autostart", "medal.desktop");
+    const execOf = file => { try { return fs.readFileSync(file, "utf8").match(/^Exec=(.*)$/m)?.[1].replace(/ %[uUfF]/g, "").trim(); } catch { return null; } };
+    app.getLoginItemSettings = () => {
+        const exec = execOf(entry);
+        return { openAtLogin: !!exec, args: exec?.split(" ").filter(a => a.startsWith("--")) ?? [], launchItems: [] };
+    };
+    app.setLoginItemSettings = ({ openAtLogin, args = [] } = {}) => {
+        try {
+            if (!openAtLogin) return fs.rmSync(entry, { force: true });
+            const menuEntry = path.join(data, "applications", "medal.desktop");
+            const exec = execOf(menuEntry) ?? process.execPath;
+            let icon = "";
+            try { icon = fs.readFileSync(menuEntry, "utf8").match(/^Icon=.*$/m)?.[0] ?? ""; } catch {}
+            fs.mkdirSync(path.dirname(entry), { recursive: true });
+            fs.writeFileSync(entry, `[Desktop Entry]\nType=Application\nName=Medal\n${icon && icon + "\n"}Exec=${[exec, ...args].join(" ")}\nX-GNOME-Autostart-enabled=true\n`);
+        } catch (e) { console.warn("[medal-linux] could not change Automatic Startup:", e.message); }
+    };
 }
 
 // Medal's recorder is Windows-only; recorder.js stands in for it with gpu-screen-recorder. NO_RECORDER=1 is
