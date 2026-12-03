@@ -18,7 +18,10 @@ MEDALMOD_ASSET=medalmod-dist.zip
 DATA=${XDG_DATA_HOME:-$HOME/.local/share}/medaltv-linux
 CACHE=${XDG_CACHE_HOME:-$HOME/.cache}/medaltv-linux
 BIN=$HOME/.local/bin
-DESKTOP=${XDG_DATA_HOME:-$HOME/.local/share}/applications/medaltv.desktop
+# Medal (Chromium) runs in a systemd scope named app-medal-<pid>, so the desktop's portals know it as "medal"; its
+# GlobalShortcuts portal (Medal's clip hotkeys on Wayland) only answers when medal.desktop exists
+DESKTOP=${XDG_DATA_HOME:-$HOME/.local/share}/applications/medal.desktop
+OLD_DESKTOP=$(dirname "$DESKTOP")/medaltv.desktop
 here=$(cd "$(dirname "$0")" && pwd)
 
 update=0 medalmod=1
@@ -27,7 +30,7 @@ for arg in "$@"; do
         --update) update=1 ;;
         --no-medalmod) medalmod=0 ;;
         --uninstall)
-            rm -rf "$DATA" "$CACHE" "$BIN/medaltv" "$DESKTOP"
+            rm -rf "$DATA" "$CACHE" "$BIN/medaltv" "$DESKTOP" "$OLD_DESKTOP"
             echo "Removed medaltv-linux. Your Medal data (~/.config/Medal) and clips are untouched."
             exit 0 ;;
         *) echo "Unknown option $arg (see the top of $0)" >&2; exit 2 ;;
@@ -54,6 +57,28 @@ download() { # url dest: kept in the cache; an interrupted download stays .part 
     mv "$2.part" "$2"
 }
 
+# --- gpu-screen-recorder, which Medal's recorder runs on Linux (recorder.js) ---
+GSR_FLATPAK=com.dec05eba.gpu_screen_recorder
+has_gsr() { command -v gpu-screen-recorder >/dev/null || { command -v flatpak >/dev/null && flatpak info "$GSR_FLATPAK" >/dev/null 2>&1; }; }
+install_gsr() {
+    local how
+    if command -v pacman >/dev/null; then how="sudo pacman -S --needed gpu-screen-recorder"
+    elif command -v apt-get >/dev/null && apt-cache show gpu-screen-recorder >/dev/null 2>&1; then how="sudo apt-get install -y gpu-screen-recorder"
+    elif command -v flatpak >/dev/null; then how="flatpak install --user -y flathub $GSR_FLATPAK"
+    else
+        echo "Medal records clips with gpu-screen-recorder, which isn't installed. Install it from your package manager or" >&2
+        echo "Flathub ($GSR_FLATPAK; https://git.dec05eba.com/gpu-screen-recorder/about/), then start Medal again." >&2
+        return
+    fi
+    echo "Medal records clips with gpu-screen-recorder, which isn't installed. Install it with:"
+    echo "    $how"
+    if [ -t 0 ]; then
+        read -rp "Install it now? [Y/n] " answer
+        case $answer in [nN]*) echo "Skipped; Medal won't record until it's installed." ;; *) $how ;; esac
+    fi
+}
+if [ "$update" = 0 ] && ! has_gsr; then install_gsr; fi
+
 # --- what is the newest release? ---
 mkdir -p "$DATA" "$CACHE"
 read -r medal_ver medal_file medal_sha < <(curl -fsSL "$FEED/releases.production.json" | python3 "$here/medalpkg.py" newest)
@@ -65,7 +90,9 @@ if [ "$medalmod" = 1 ]; then
     [ -n "$mm_tag" ] || echo "Could not reach MedalMod's releases; continuing without MedalMod" >&2
 fi
 
-want="$medal_ver medalmod=${mm_tag:-none}"
+# the Linux parts (this script, loader.js, recorder.js) count too, so a new copy of this repo rebuilds
+linux_ver=$(cat "$here/install.sh" "$here/loader.js" "$here/recorder.js" | sha256sum | cut -c1-12)
+want="$medal_ver medalmod=${mm_tag:-none} linux=$linux_ver"
 if [ -x "$DATA/app/medal" ] && [ "$(cat "$DATA/installed" 2>/dev/null)" = "$want" ]; then
     log "Up to date: Medal $medal_ver, MedalMod ${mm_tag:-none}"
     exit 0
@@ -103,6 +130,7 @@ mv "$res/app.asar.unpacked" "$new/resources/_app.asar.unpacked"
 rm -rf "$CACHE/extract"
 mkdir -p "$new/resources/app"
 cp "$here/loader.js" "$new/resources/app/index.js"
+cp "$here/recorder.js" "$new/resources/app/recorder.js"
 echo '{"name":"Medal","productName":"Medal","main":"index.js"}' > "$new/resources/app/package.json"
 
 # Medal's sqlite driver is better-sqlite3 (N-API, not tied to an Electron version). Medal looks in the
@@ -131,7 +159,7 @@ rm -rf "$DATA/app.old"
 
 # --- launcher, menu entry, and a copy of this installer for updates ---
 mkdir -p "$DATA/installer" "$BIN" "$(dirname "$DESKTOP")"
-if [ "$here" != "$DATA/installer" ]; then cp "$here/install.sh" "$here/medalpkg.py" "$here/loader.js" "$DATA/installer/"; fi
+if [ "$here" != "$DATA/installer" ]; then cp "$here/install.sh" "$here/medalpkg.py" "$here/loader.js" "$here/recorder.js" "$DATA/installer/"; fi
 chmod +x "$DATA/installer/install.sh"
 cp "$DATA/app/resources/_app.asar.unpacked/src/assets/icon/MedalApp.png" "$DATA/medal.png"
 
@@ -145,6 +173,7 @@ exec "$DATA/app/medal" --no-sandbox "\$@"
 EOF
 chmod +x "$BIN/medaltv"
 
+rm -f "$OLD_DESKTOP"
 cat > "$DESKTOP" <<EOF
 [Desktop Entry]
 Name=Medal

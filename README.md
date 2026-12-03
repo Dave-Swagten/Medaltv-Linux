@@ -15,15 +15,15 @@ update feed, runs its app code on Linux Electron of the same version, and swaps 
 Windows-only parts for Linux ones. **This repo contains none of Medal's files**; everything of
 Medal's is downloaded from Medal on your machine.
 
-What works: signing in, your library, editing, uploading, and importing clips from any recorder.
-What doesn't: Medal's own recorder, in-game overlay and detecting the game you're playing, which are Windows-only.
-Record with [gpu-screen-recorder](https://git.dec05eba.com/gpu-screen-recorder/about/) instead (below); clips get
-their game from their file name.
+What works: signing in, your library, editing, uploading, and **recording clips with Medal's clip hotkey**, using
+[gpu-screen-recorder](https://git.dec05eba.com/gpu-screen-recorder/about/) in place of Medal's Windows recorder.
+What doesn't (yet): the in-game overlay and detecting the game you're playing; clips go under Screen Recording.
 
 ## Install
 
 Needs `curl`, `unzip`, **Python 3.14+** (Medal's packages use Zstandard zip compression) and `ffmpeg`
-(Medal uses it to import and edit clips). `sqlite3` is optional.
+(Medal uses it to import and edit clips). `sqlite3` is optional. If gpu-screen-recorder isn't installed, `install.sh`
+offers to install it (pacman, apt where Debian has it, or the Flathub app).
 
 ```sh
 # Ubuntu / Debian
@@ -44,6 +44,20 @@ either has a new version. Medal's own updater is turned off. Run `./install.sh` 
 
 ## Recording clips
 
+Medal records like on Windows: set it up in Medal's settings (frame rate, bitrate, codec, microphone, clip hotkey
+and clip length; F8 saves the last 30 seconds by default) and press the hotkey. `recorder.js` stands in for Medal's
+Windows recorder: Medal starts it, it keeps gpu-screen-recorder recording in the background with your settings, and
+each clip goes straight into your library, saved in `~/Videos/Medal/Clips/Screen Recording`.
+
+- On Wayland the hotkey goes through your desktop's global shortcuts (KDE, GNOME); the first time, it may ask you to
+  allow Medal's shortcut. Mouse-button hotkeys don't work yet.
+- It records your first monitor. `MEDALTV_CAPTURE=DP-2 medaltv` records another (a name from
+  `gpu-screen-recorder --list-monitors`), `MEDALTV_CAPTURE=portal medaltv` lets you pick.
+- `NO_RECORDER=1 medaltv` (Medal's own switch) starts Medal without recording.
+- If you also run gpu-screen-recorder's own app with replay on, you record twice; turn its replay off.
+
+### Clips from other recorders
+
 MedalMod's **ClipFolderImport** plugin (on by default here) adds every video saved into
 `~/Videos/MedalImport` to your Medal library, then deletes it from that folder (Medal keeps its own copy in
 `~/Videos/Medal/Imports`; turn this off in the plugin's settings). It does not look in subfolders.
@@ -60,14 +74,6 @@ open the replay settings, switch to **Advanced view** (the General section only 
   replays in a subfolder named after the game, which the plugin does not see.
 - **Name the video file after the captured application**: **Yes** (the default). This puts the game in the name.
 
-Without the app, `gpu-screen-recorder` alone keeps the last 30 seconds in memory and saves `Replay_<date>.mp4`
-(no game in the name) on a signal:
-
-```sh
-gpu-screen-recorder -w screen -f 60 -r 30 -c mp4 -a default_output -o ~/Videos/MedalImport
-pkill -SIGUSR1 -f gpu-screen-recorder   # save a clip; bind this to a hotkey
-```
-
 ## Notes
 
 - Medal runs without Chromium's sandbox (`--no-sandbox`), which needs a root-owned setuid helper.
@@ -82,10 +88,12 @@ pkill -SIGUSR1 -f gpu-screen-recorder   # save a clip; bind this to a hotkey
 
 `install.sh` does the work; `medalpkg.py` reads Medal's package feed and packages; `loader.js`
 becomes `resources/app/index.js`, stubs the Windows-only modules and turns on Medal's Windows tray icon and
-window buttons (which Medal only has on Windows) before starting Medal (or MedalMod).
+window buttons (which Medal only has on Windows) before starting Medal (or MedalMod). `recorder.js` is Medal's
+recorder for Linux (how it works is at its top).
 
 ```sh
 python3 -m unittest discover -s tests
+node --test tests/   # MEDAL_MAIN=<extracted main.min.js> also checks recorder.js's patches against Medal
 ```
 
 ## License

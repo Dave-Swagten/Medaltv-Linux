@@ -48,10 +48,24 @@ function applyFixes(file, code) {
     return code;
 }
 
+// Medal's recorder is Windows-only; recorder.js stands in for it with gpu-screen-recorder. NO_RECORDER=1 is
+// Medal's own switch for running without a recorder.
+const recorder = process.env.NO_RECORDER ? null : require("./recorder.js");
+recorder?.install();
+function patchRecorder(code) {
+    const { code: patched, failed } = recorder.patchRecorder(code);
+    if (failed.length) console.warn(`[medal-linux] Medal changed its recorder (could not: ${failed.join(", ")}); recording is off`);
+    else console.log("[medal-linux] Medal's recorder uses gpu-screen-recorder");
+    return patched;
+}
+
 // main process: Medal's main.min.js is require()d from _app.asar
 const compile = Module.prototype._compile;
 Module.prototype._compile = function (content, filename) {
-    if (filename.endsWith(path.join("_app.asar", "main.min.js"))) content = applyFixes("main.min.js", content);
+    if (filename.endsWith(path.join("_app.asar", "main.min.js"))) {
+        content = applyFixes("main.min.js", content);
+        if (recorder) content = patchRecorder(content);
+    }
     return compile.call(this, content, filename);
 };
 
