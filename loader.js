@@ -38,8 +38,9 @@ const fixes = {
 };
 function applyFixes(file, code) {
     const applied = [];
-    for (const [name, find, replace] of fixes[file]) {
-        const fixed = code.replace(find, replace);
+    // a fix is [name, find, replace], or [name, code => fixedCode] for one that needs more than a replace
+    for (const [name, find, replace] of fixes[file] ?? []) {
+        const fixed = typeof find === "function" ? find(code) : code.replace(find, replace);
         if (fixed === code) console.warn(`[medal-linux] Medal changed; could not apply the ${name} fix to ${file}`);
         else applied.push(name);
         code = fixed;
@@ -52,6 +53,8 @@ function applyFixes(file, code) {
 // Medal's own switch for running without a recorder.
 const recorder = process.env.NO_RECORDER ? null : require("./recorder.js");
 recorder?.install();
+// its changes to Medal's settings pages (Recorder Settings, Quality); each one is optional, like the fixes above
+if (recorder) for (const [file, list] of Object.entries(recorder.UI_PATCHES)) fixes[file] = [...fixes[file] ?? [], ...list];
 function patchRecorder(code) {
     const { code: patched, failed } = recorder.patchRecorder(code);
     if (failed.length) console.warn(`[medal-linux] Medal changed its recorder (could not: ${failed.join(", ")}); recording is off`);
@@ -69,7 +72,8 @@ Module.prototype._compile = function (content, filename) {
     return compile.call(this, content, filename);
 };
 
-// renderer: Medal serves its UI through its own file:// handler; wrap it to edit renderer.min.js on the way.
+// renderer: Medal serves its UI through its own file:// handler; wrap it to edit renderer.min.js and its chunks
+// (paths inside _app.asar, e.g. chunks/renderer-Quality.js) on the way.
 // electron's `protocol` is a Proxy onto the default session, so hand Medal (and MedalMod, which wraps it the
 // same way) a protocol whose handle() wraps the file handler.
 const electron = require("electron");
@@ -78,10 +82,11 @@ const protocol = new Proxy(electron.protocol, {
         if (prop !== "handle") return Reflect.get(target, prop);
         return (scheme, handler) => target.handle(scheme, scheme !== "file" ? handler : async req => {
             const res = await handler(req);
-            if (!res.ok || !decodeURIComponent(new URL(req.url).pathname).endsWith("_app.asar/renderer.min.js")) return res;
+            const file = decodeURIComponent(new URL(req.url).pathname).split("_app.asar/")[1];
+            if (!res.ok || !file || file === "main.min.js" || !fixes[file]) return res;
             const headers = new Headers(res.headers);
             headers.delete("content-length");
-            return new Response(applyFixes("renderer.min.js", await res.text()), { status: res.status, statusText: res.statusText, headers });
+            return new Response(applyFixes(file, await res.text()), { status: res.status, statusText: res.statusText, headers });
         });
     },
 });

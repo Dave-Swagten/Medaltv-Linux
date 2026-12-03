@@ -1,67 +1,123 @@
 // node --test tests/
-// MEDAL_MAIN=/path/to/main.min.js (extracted from Medal's _app.asar) also checks the patches against Medal itself.
+// MEDAL_ASAR=<folder with Medal's _app.asar extracted> also checks the patches against Medal itself.
 const assert = require("node:assert/strict");
 const { existsSync, readFileSync } = require("node:fs");
+const path = require("node:path");
 const { test } = require("node:test");
+const { execFileSync } = require("node:child_process");
 
-const { accelerator, applySettings, clipLength, gsrArgs, hotkeys, HOOK, patchRecorder } = require("../recorder.js");
+const r = require("../recorder.js");
 
 // a cut-down copy of Medal's recorder class, in the shape the patches look for
 const RECORDER = 'async run(){if(process.platform==="win32")return $t("lowDiskSpace",void 0),super.run()}'
     + "async update(){if(await yr.loading,this.#e===void 0){}}#o(){const t=this;this.spawn({...this.#n(),reset(r){}})}";
 
 test("patchRecorder lets the recorder run on Linux and hands it to recorder.js", () => {
-    const { code, failed } = patchRecorder(RECORDER);
+    const { code, failed } = r.patchRecorder(RECORDER);
     assert.deepEqual(failed, []);
-    assert.ok(code.includes(`async run(){if(process.platform==="win32"||globalThis.${HOOK})return`));
-    assert.ok(code.includes(`async update(){if(globalThis.${HOOK})return!1;if(await yr.loading,`));
-    assert.ok(code.includes(`#o(){const t=this;if(globalThis.${HOOK})return globalThis.${HOOK}.start(this);this.spawn(`));
+    assert.ok(code.includes(`async run(){if(process.platform==="win32"||globalThis.${r.HOOK})return`));
+    assert.ok(code.includes(`async update(){if(globalThis.${r.HOOK})return!1;if(await yr.loading,`));
+    assert.ok(code.includes(`#o(){const t=this;if(globalThis.${r.HOOK})return globalThis.${r.HOOK}.start(this);this.spawn(`));
 });
 
 test("patchRecorder changes nothing unless every patch matches", () => {
     const partial = RECORDER.replace("async update(){", "async update(x){");
-    const r = patchRecorder(partial);
-    assert.deepEqual(r.failed, ["skip the Windows recorder download"]);
-    assert.equal(r.code, partial);
+    const res = r.patchRecorder(partial);
+    assert.deepEqual(res.failed, ["skip the Windows recorder download"]);
+    assert.equal(res.code, partial);
 });
 
-const main = process.env.MEDAL_MAIN;
-test("patchRecorder matches Medal's main.min.js once each", { skip: !main || !existsSync(main) }, () => {
-    const code = readFileSync(main, "utf8");
-    assert.deepEqual(patchRecorder(code).failed, []);
+const asar = process.env.MEDAL_ASAR;
+const read = file => readFileSync(path.join(asar, file), "utf8");
+test("the patches match Medal's code", { skip: !asar || !existsSync(asar) }, () => {
+    const main = read("main.min.js");
+    assert.deepEqual(r.patchRecorder(main).failed, []);
     for (const re of [/async run\(\)\{if\(process\.platform==="win32"\)return/g, /async update\(\)\{if\(await \w+\.loading,/g, /#\w+\(\)\{const t=this;this\.spawn\(\{/g])
-        assert.equal(code.match(re)?.length, 1, `${re} must match once`);
+        assert.equal(main.match(re)?.length, 1, `${re} must match once`);
+    for (const [file, list] of Object.entries(r.UI_PATCHES)) {
+        const code = read(file);
+        for (const [name, find, replace] of list) {
+            const fixed = typeof find === "function" ? find(code) : code.replace(find, replace);
+            assert.notEqual(fixed, code, `${name} must apply to ${file}`);
+            const tmp = path.join(require("node:os").tmpdir(), `medal-${process.pid}-${path.basename(file, ".js")}.mjs`);
+            require("node:fs").writeFileSync(tmp, fixed);
+            try { execFileSync(process.execPath, ["--check", tmp]); } finally { require("node:fs").rmSync(tmp); }
+        }
+    }
+    const modes = r.UI_PATCHES["chunks/renderer-RecorderModes.js"][0];
+    assert.ok(read("chunks/renderer-RecorderModes.js").replace(modes[1], modes[2]).includes("!1&&(0,"));
+    assert.ok(r.qualityPage(read("chunks/renderer-Quality.js")).includes("(__medalLinuxGsr,{})"));
 });
 
 test("hotkeys and clip lengths", () => {
-    const s = applySettings({}, [{ key: "Hotkeys", value: { hotkeys: [
+    const s = r.applySettings({}, [{ key: "Hotkeys", value: { hotkeys: [
         { action: "clip;length=30", device: "keyboard", inputs: "F8" },
         { action: "clip;length=120", device: "keyboard", inputs: "ALT + F9" },
         { action: "screenshot", device: "keyboard", inputs: "F7" },
     ] } }]);
-    assert.deepEqual(hotkeys(s).map(h => clipLength(h.action)), [30, 120, null]);
-    assert.equal(clipLength("clip"), 30);
+    assert.deepEqual(r.hotkeys(s).map(h => r.clipLength(h.action)), [30, 120, null]);
+    assert.equal(r.clipLength("clip"), 30);
 });
 
 test("accelerator", () => {
-    assert.equal(accelerator("F8"), "F8");
-    assert.equal(accelerator("ALT + F7"), "Alt+F7");
-    assert.equal(accelerator("CTRL + SHIFT + c"), "Ctrl+Shift+C");
-    assert.equal(accelerator("MOUSE4"), null);
+    assert.equal(r.accelerator("F8"), "F8");
+    assert.equal(r.accelerator("ALT + F7"), "Alt+F7");
+    assert.equal(r.accelerator("CTRL + SHIFT + c"), "Ctrl+Shift+C");
+    assert.equal(r.accelerator("WIN + PAGEUP"), "Super+PageUp");
+    assert.equal(r.accelerator("MOUSE4"), null);
 });
 
-test("gsrArgs follows Medal's settings", () => {
-    const args = gsrArgs({ TargetFPS: 144, Bitrate: 25, Codec: "H265", MicEnabled: false,
-        Hotkeys: { hotkeys: [{ action: "clip;length=120", inputs: "F8" }] } },
-    { capture: "DP-1", outputDir: "/clips", ipcSocket: "/run/gsr.sock" });
-    const get = flag => args[args.indexOf(flag) + 1];
-    assert.equal(get("-w"), "DP-1");
-    assert.equal(get("-f"), "144");
-    assert.equal(get("-r"), "120");
-    assert.equal(get("-k"), "hevc");
-    assert.equal(get("-q"), "25000");
-    assert.equal(get("-a"), "default_output");
-    assert.equal(get("-o"), "/clips");
-    assert.equal(get("-ipc"), "/run/gsr.sock");
-    assert.equal(gsrArgs({}, { outputDir: "/c", ipcSocket: "/s" })[1], "screen");
+test("captured keys use Medal's names and turn back into the same accelerator", () => {
+    const key = (code, key = "", mods = {}) => ({ code, key, ...mods });
+    assert.equal(r.keyName(key("KeyC", "c")), "C");
+    assert.equal(r.keyName(key("Digit5", "%")), "5");
+    assert.equal(r.keyName(key("F8", "F8")), "F8");
+    assert.equal(r.keyName(key("PageUp", "PageUp")), "PAGEUP");
+    assert.equal(r.keyName(key("AltLeft", "Alt")), null);
+    assert.deepEqual(r.heldModifiers({ control: true, shift: true }), ["CTRL", "SHIFT"]);
+    const inputs = [...r.heldModifiers({ alt: true }), r.keyName(key("F7", "F7"))].join(" + ");
+    assert.equal(inputs, "ALT + F7");
+    assert.equal(r.accelerator(inputs), "Alt+F7");
+});
+
+test("gpu-screen-recorder's monitors and codecs", () => {
+    assert.deepEqual(r.monitorChoices("DP-1|2560x1440\nDP-2|1920x1080\n"),
+        [{ value: "DP-1", label: "DP-1 (2560x1440)" }, { value: "DP-2", label: "DP-2 (1920x1080)" }]);
+    assert.deepEqual(r.medalCodecs("section=video_codecs\nh264\nh264_software\nhevc\nhevc_hdr\nav1\nsection=containers\nmp4\n"),
+        ["H264", "H265", "AV1"]);
+    assert.deepEqual(r.medalCodecs(""), []);
+});
+
+test("gsrOptions keeps valid values and fills in defaults", () => {
+    const o = r.gsrOptions({ quality: "ultra", framerateMode: "nonsense", capture: "DP-2" });
+    assert.equal(o.quality, "ultra");
+    assert.equal(o.framerateMode, "vfr");
+    assert.equal(o.capture, "DP-2");
+    assert.equal(o.replayStorage, "ram");
+});
+
+test("gsrArgs follows Medal's settings and the gpu-screen-recorder options", () => {
+    const where = { outputDir: "/clips", ipcSocket: "/run/gsr.sock" };
+    const args = r.gsrArgs({ TargetFPS: 144, Bitrate: 25, Codec: "H265", MicEnabled: false, Resolution: { width: 1280, height: 720 },
+        Hotkeys: { hotkeys: [{ action: "clip;length=120", inputs: "F8" }] } }, { capture: "DP-1" }, where);
+    const get = (a, flag) => a[a.indexOf(flag) + 1];
+    assert.equal(get(args, "-w"), "DP-1");
+    assert.equal(get(args, "-f"), "144");
+    assert.equal(get(args, "-r"), "120");
+    assert.equal(get(args, "-s"), "1280x720");
+    assert.equal(get(args, "-k"), "hevc");
+    assert.equal(get(args, "-bm"), "cbr");
+    assert.equal(get(args, "-q"), "25000");
+    assert.equal(get(args, "-a"), "default_output");
+    assert.equal(get(args, "-o"), "/clips");
+    assert.equal(get(args, "-ipc"), "/run/gsr.sock");
+    const other = r.gsrArgs({ Encoder: "CPU", Codec: "AV1" }, { quality: "very_high", audioCodec: "opus", framerateMode: "cfr" }, where);
+    assert.equal(get(other, "-w"), "screen");
+    assert.equal(get(other, "-encoder"), "cpu");
+    assert.equal(get(other, "-k"), "h264");
+    assert.equal(get(other, "-bm"), "qp");
+    assert.equal(get(other, "-q"), "very_high");
+    assert.equal(get(other, "-ac"), "opus");
+    assert.equal(get(other, "-fm"), "cfr");
+    assert.ok(!other.includes("-s"));
 });
