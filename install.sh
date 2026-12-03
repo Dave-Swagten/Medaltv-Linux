@@ -1,0 +1,180 @@
+#!/usr/bin/env bash
+# Installs or updates Medal on Linux.
+#
+# Medal's desktop app is Electron; this downloads Medal's official Windows release from Medal's own
+# update feed, puts its app code on Linux Electron of the same version, swaps the few Windows-only
+# parts for Linux ones and, if available, adds MedalMod. Nothing of Medal's is stored in this repo.
+#
+#   ./install.sh               install, or update when Medal or MedalMod has a new release
+#   ./install.sh --update      what the launcher runs on every start: same, but quiet when up to date
+#   ./install.sh --no-medalmod install without MedalMod
+#   ./install.sh --uninstall   remove the app, launcher and menu entry (keeps your Medal data and clips)
+set -euo pipefail
+
+FEED=https://cdn.medal.tv/production/electron
+MEDALMOD_REPO=${MEDALMOD_REPO:-Dave-Swagten/MedalMod}
+MEDALMOD_ASSET=medalmod-dist.zip
+
+DATA=${XDG_DATA_HOME:-$HOME/.local/share}/medaltv-linux
+CACHE=${XDG_CACHE_HOME:-$HOME/.cache}/medaltv-linux
+BIN=$HOME/.local/bin
+DESKTOP=${XDG_DATA_HOME:-$HOME/.local/share}/applications/medaltv.desktop
+here=$(cd "$(dirname "$0")" && pwd)
+
+update=0 medalmod=1
+for arg in "$@"; do
+    case $arg in
+        --update) update=1 ;;
+        --no-medalmod) medalmod=0 ;;
+        --uninstall)
+            rm -rf "$DATA" "$CACHE" "$BIN/medaltv" "$DESKTOP"
+            echo "Removed medaltv-linux. Your Medal data (~/.config/Medal) and clips are untouched."
+            exit 0 ;;
+        *) echo "Unknown option $arg (see the top of $0)" >&2; exit 2 ;;
+    esac
+done
+[ -f "$DATA/no-medalmod" ] && medalmod=0
+
+log() { [ "$update" = 1 ] || echo "$@"; }
+need() { command -v "$1" >/dev/null || { echo "medaltv-linux needs $1; install it with your package manager (package: $2)" >&2; exit 1; }; }
+need curl curl
+need unzip unzip
+need python3 python3
+need sha256sum coreutils
+
+# shortcut: one Medal running at a time; an update would swap its files while it runs
+if pgrep -f "$DATA/app/medal" >/dev/null; then
+    log "Medal is running; close it to update."
+    exit 0
+fi
+
+download() { # url dest: kept in the cache; an interrupted download stays .part and is never used
+    [ -f "$2" ] && return
+    curl -fL --progress-bar -o "$2.part" "$1"
+    mv "$2.part" "$2"
+}
+
+# --- what is the newest release? ---
+mkdir -p "$DATA" "$CACHE"
+read -r medal_ver medal_file medal_sha < <(curl -fsSL "$FEED/releases.production.json" | python3 "$here/medalpkg.py" newest)
+
+mm_tag="" mm_url=""
+if [ "$medalmod" = 1 ]; then
+    if command -v gh >/dev/null && gh auth status >/dev/null 2>&1; then
+        # works for a private MedalMod repo the gh login can read
+        mm_tag=$(gh release view -R "$MEDALMOD_REPO" --json tagName -q .tagName 2>/dev/null || true)
+    else
+        mm_tag=$(curl -fsSL "https://api.github.com/repos/$MEDALMOD_REPO/releases/latest" 2>/dev/null \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])' 2>/dev/null || true)
+        [ -n "$mm_tag" ] && mm_url="https://github.com/$MEDALMOD_REPO/releases/download/$mm_tag/$MEDALMOD_ASSET"
+    fi
+    [ -n "$mm_tag" ] || echo "MedalMod release not found (private repo? run 'gh auth login'); continuing without MedalMod" >&2
+fi
+
+want="$medal_ver medalmod=${mm_tag:-none}"
+if [ -x "$DATA/app/medal" ] && [ "$(cat "$DATA/installed" 2>/dev/null)" = "$want" ]; then
+    log "Up to date: Medal $medal_ver, MedalMod ${mm_tag:-none}"
+    exit 0
+fi
+echo "Installing Medal $medal_ver, MedalMod ${mm_tag:-none}"
+
+# --- Medal's own package (a zip) ---
+pkg=$CACHE/$medal_file
+download "$FEED/$medal_file" "$pkg"
+if [ "$(sha256sum "$pkg" | cut -d' ' -f1)" != "$medal_sha" ]; then
+    rm -f "$pkg"
+    echo "Medal's package failed its checksum; run again to re-download" >&2
+    exit 1
+fi
+for old in "$CACHE"/Medal-*-full.nupkg; do [ "$old" = "$pkg" ] || rm -f "$old"; done
+
+electron_ver=$(python3 "$here/medalpkg.py" electron "$pkg")
+
+electron_zip=$CACHE/electron-v$electron_ver-linux-x64.zip
+download "https://github.com/electron/electron/releases/download/v$electron_ver/electron-v$electron_ver-linux-x64.zip" "$electron_zip"
+
+# --- build the new app next to the old one, then swap ---
+new=$DATA/app.new
+rm -rf "$new" "$CACHE/extract"
+mkdir -p "$new" "$CACHE/extract"
+unzip -q "$electron_zip" -d "$new"
+mv "$new/electron" "$new/medal"
+rm -f "$new/resources/default_app.asar"
+
+python3 "$here/medalpkg.py" resources "$pkg" "$CACHE/extract"
+res=$CACHE/extract
+# Medal's code goes in _app.asar; Electron starts resources/app (our loader), which hands over to it
+mv "$res/app.asar" "$new/resources/_app.asar"
+mv "$res/app.asar.unpacked" "$new/resources/_app.asar.unpacked"
+rm -rf "$CACHE/extract"
+mkdir -p "$new/resources/app"
+cp "$here/loader.js" "$new/resources/app/index.js"
+echo '{"name":"Medal","productName":"Medal","main":"index.js"}' > "$new/resources/app/package.json"
+
+# Medal's sqlite driver is better-sqlite3 (N-API, not tied to an Electron version). Medal looks in the
+# asar first, then in resources/medal-core/lib, a plain folder, where the Linux build goes.
+unpacked=$new/resources/_app.asar.unpacked
+sqlite_ver=$(basename "$unpacked"/lib/binding/napi-*-win32-x64 | sed -E 's/^napi-(.+)-win32-x64$/\1/')
+sqlite_tgz=$CACHE/better-sqlite3-$sqlite_ver.tgz
+download "https://registry.npmjs.org/better-sqlite3/-/better-sqlite3-$sqlite_ver.tgz" "$sqlite_tgz"
+core=$new/resources/medal-core/lib
+mkdir -p "$core/binding/napi-$sqlite_ver-linux-x64"
+tar -xzOf "$sqlite_tgz" package/prebuilds/linux-x64.node > "$core/binding/napi-$sqlite_ver-linux-x64/better_sqlite3.node"
+if command -v sqlite3 >/dev/null; then ln -s "$(command -v sqlite3)" "$core/sqlite3.exe"; fi
+rm -rf "$unpacked"/lib/binding/*-win32-* "$unpacked/lib/sqlite3.exe"
+
+if [ -n "$mm_tag" ]; then
+    mm_zip=$CACHE/medalmod-$mm_tag.zip
+    if [ -n "$mm_url" ]; then
+        download "$mm_url" "$mm_zip"
+    elif [ ! -f "$mm_zip" ]; then
+        gh release download "$mm_tag" -R "$MEDALMOD_REPO" -p "$MEDALMOD_ASSET" -O "$mm_zip"
+    fi
+    unzip -q "$mm_zip" -d "$new/resources/medalmod"
+    [ -f "$new/resources/medalmod/main.js" ] || { echo "$MEDALMOD_ASSET has no main.js" >&2; exit 1; }
+fi
+
+rm -rf "$DATA/app.old"
+[ -d "$DATA/app" ] && mv "$DATA/app" "$DATA/app.old"
+mv "$new" "$DATA/app"
+rm -rf "$DATA/app.old"
+
+# --- launcher, menu entry, and a copy of this installer for updates ---
+mkdir -p "$DATA/installer" "$BIN" "$(dirname "$DESKTOP")"
+if [ "$here" != "$DATA/installer" ]; then cp "$here/install.sh" "$here/medalpkg.py" "$here/loader.js" "$DATA/installer/"; fi
+chmod +x "$DATA/installer/install.sh"
+cp "$DATA/app/resources/_app.asar.unpacked/src/assets/icon/MedalApp.png" "$DATA/medal.png"
+
+cat > "$BIN/medaltv" <<EOF
+#!/usr/bin/env bash
+# Starts Medal; checks for a new Medal or MedalMod release first
+"$DATA/installer/install.sh" --update || echo "medaltv: update failed, starting the installed version" >&2
+# shortcut: no Chromium sandbox, which needs a root-owned setuid chrome-sandbox; fine for a trusted app,
+# set it up by hand (chown root + chmod 4755 on $DATA/app/chrome-sandbox) to drop the flag
+exec "$DATA/app/medal" --no-sandbox "\$@"
+EOF
+chmod +x "$BIN/medaltv"
+
+cat > "$DESKTOP" <<EOF
+[Desktop Entry]
+Name=Medal
+Comment=Clip, edit and share game clips
+Exec=$BIN/medaltv %U
+Icon=$DATA/medal.png
+Type=Application
+Categories=Game;AudioVideo;
+StartupWMClass=Medal
+EOF
+
+# clips saved by any recorder into ~/Videos/MedalImport show up in Medal (MedalMod's ClipFolderImport)
+mm_settings=${XDG_CONFIG_HOME:-$HOME/.config}/MedalMod/settings.json
+if [ -n "$mm_tag" ] && [ ! -f "$mm_settings" ]; then
+    mkdir -p "$(dirname "$mm_settings")"
+    echo '{"plugins":{"ClipFolderImport":{"enabled":true}},"enabledThemes":[]}' > "$mm_settings"
+fi
+
+[ "$medalmod" = 1 ] || touch "$DATA/no-medalmod"
+echo "$want" > "$DATA/installed"
+command -v ffprobe >/dev/null || echo "WARNING: install ffmpeg; Medal needs it to import, trim and render clips" >&2
+echo "Done. Start Medal from your app menu or with: medaltv"
+case ":$PATH:" in *":$BIN:"*) ;; *) echo "($BIN is not on your PATH; add it, or run $BIN/medaltv)" ;; esac
