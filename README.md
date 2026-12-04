@@ -140,8 +140,11 @@ clips stay on your PC until you upload them. Change any of it in Medal afterward
 - **Quality**: presets, or resolution, frame rate, bitrate, Video Encoder (GPU or CPU) and the codecs your GPU can
   do. Under them, gpu-screen-recorder's own options: constant bitrate or constant quality, color range and audio
   codec (kept in `~/.config/medaltv-linux/recorder.json`). A resolution as tall as the monitor records it as it is.
-- **Audio**: clips record what you hear (your default output) and your microphone (your default input) as one
-  track; pick the devices in your desktop's sound settings.
+- **Audio**: the output (what you hear) and microphone to record, both "System default" unless you pick a device,
+  or no microphone. With Separate Audio Tracks (on by default, as on Windows) a clip has three audio tracks: both
+  mixed, which players play, then what you hear and your microphone on their own. Medal's player and editor list
+  those as All PC Audio and Microphone, to mute or turn down either one. The tracks are titled with `ffmpeg` after
+  each clip is saved, without encoding them again.
 - **Screen Recording**: Monitor Selection, the monitor to record (the first one if none is picked).
 - **Advanced**: Recording Buffer (memory or disk), Framerate Mode (VFR or CFR) and Show Mouse Cursor.
 - **Sound Alerts**: the clip sound: on or off, which one, a custom file, volume. "Default" comes with Medal's

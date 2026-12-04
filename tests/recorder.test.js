@@ -47,6 +47,7 @@ test("the patches match Medal's code", { skip: !asar || !existsSync(asar) }, () 
     const modes = r.UI_PATCHES["chunks/renderer-RecorderModes.js"][0];
     assert.ok(read("chunks/renderer-RecorderModes.js").replace(modes[1], modes[2]).includes("!1&&(0,"));
     assert.ok(r.qualityPage(read("chunks/renderer-Quality.js")).includes("(__medalLinuxGsr,{})"));
+    assert.ok(r.audioPage(read("chunks/renderer-Audio.js")).includes("(__medalLinuxAudio,{})"));
     assert.ok(r.exposeGameLookup(main).endsWith(";globalThis.__medalLinuxGameId=Nme;") || /__medalLinuxGameId=\w+;$/.test(r.exposeGameLookup(main)));
 });
 
@@ -124,7 +125,8 @@ test("gsrArgs follows Medal's settings and the gpu-screen-recorder options", () 
     assert.equal(get(args, "-k"), "hevc");
     assert.equal(get(args, "-bm"), "cbr");
     assert.equal(get(args, "-q"), "25000");
-    assert.equal(get(args, "-a"), "default_output|default_input");
+    const tracks = a => a.flatMap((x, i) => x === "-a" ? [a[i + 1]] : []);
+    assert.deepEqual(tracks(args), ["default_output|default_input", "default_output", "default_input"]);
     assert.equal(get(args, "-fm"), "cfr");
     assert.equal(get(args, "-replay-storage"), "disk");
     assert.equal(get(args, "-cursor"), "no");
@@ -144,6 +146,29 @@ test("gsrArgs follows Medal's settings and the gpu-screen-recorder options", () 
     assert.equal(get(other, "-replay-storage"), "ram");
     assert.equal(get(other, "-cursor"), "yes");
     assert.ok(!other.includes("-s"));
+});
+
+test("audio: devices, choices and tracks", () => {
+    const d = r.audioDevices([
+        "default_output|Default output", "default_input|Default input",
+        "alsa_input.usb-Scarlett.Mic1__source|Scarlett Input 1",
+        "alsa_output.usb-Scarlett.Line1__sink.monitor|Monitor of Scarlett Headphones",
+    ].join("\n"));
+    assert.deepEqual(d.outputs.map(o => o.value), ["default_output", "alsa_output.usb-Scarlett.Line1__sink.monitor"]);
+    assert.equal(d.outputs[1].label, "Scarlett Headphones");
+    assert.deepEqual(d.inputs.map(o => o.value), ["default_input", "alsa_input.usb-Scarlett.Mic1__source", "none"]);
+    // defaults: the desktop's devices, on separate tracks
+    assert.deepEqual(r.audioOptions({}, d), { output: "default_output", input: "default_input", separateTracks: true });
+    // a device that's gone (unplugged) is the default again; picked ones stay
+    assert.deepEqual(r.audioOptions({ audioOutput: "gone.monitor", audioInput: "alsa_input.usb-Scarlett.Mic1__source", separateTracks: false }, d),
+        { output: "default_output", input: "alsa_input.usb-Scarlett.Mic1__source", separateTracks: false });
+    assert.deepEqual(r.audioTracks(r.audioOptions({}, d)), ["default_output|default_input", "default_output", "default_input"]);
+    assert.deepEqual(r.audioTracks(r.audioOptions({ separateTracks: false }, d)), ["default_output|default_input"]);
+    assert.deepEqual(r.audioTracks(r.audioOptions({ audioInput: "none" }, d)), ["default_output"]);
+    const args = r.titleTracksArgs("in.mp4", "out.mp4");
+    assert.deepEqual(args.filter(a => a.startsWith("title=")), ["title=All Audio", "title=All PC Audio", "title=Mic"]);
+    assert.equal(args[args.indexOf("-disposition:a:0") + 1], "default");
+    assert.ok(args.includes("copy") && args.at(-1) === "out.mp4");
 });
 
 const p = require("../portal.js");

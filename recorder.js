@@ -13,7 +13,8 @@
 // The first time, Medal's quality settings are set to gpu-screen-recorder's defaults.
 //
 // It also changes Medal's settings pages (UI_PATCHES): Recorder Settings only offers manual capture or recording off,
-// and Quality gets a row of gpu-screen-recorder's own options, kept in ~/.config/medaltv-linux/recorder.json.
+// Quality gets a row of gpu-screen-recorder's own options and Audio the devices and tracks to record, kept in
+// ~/.config/medaltv-linux/recorder.json.
 //
 // gpu-screen-recorder is the one on PATH, or else the Flathub app (install.sh installs one of them).
 // NO_RECORDER=1 (Medal's own switch) turns all this off.
@@ -97,6 +98,57 @@ function gsrOptions(saved = {}, fields = GSR_FIELDS) {
         out[f.key] = f.choices.some(c => c.value === v) ? v : f.default;
     }
     return out;
+}
+
+// --- audio, on Medal's Audio page ---
+
+// What you hear (an output) and your microphone (an input), both the desktop's default unless picked on the Audio
+// page. With separate tracks (the default, as Medal on Windows), a clip has three audio tracks, titled as Medal's
+// own recorder titles them: both mixed ("All Audio", the one players play), then each on its own. Medal's editor
+// shows the two as "All PC Audio" and "Microphone", to mute or turn down, and mixes "All Audio" again from them.
+const DEFAULT_OUTPUT = "default_output", DEFAULT_INPUT = "default_input", NO_INPUT = "none";
+const TRACK_TITLES = ["All Audio", "All PC Audio", "Mic"];
+
+/** `gpu-screen-recorder --list-audio-devices` ("name|label" lines) as outputs and inputs, defaults first */
+function audioDevices(listOutput) {
+    const outputs = [{ value: DEFAULT_OUTPUT, label: "System default" }];
+    const inputs = [{ value: DEFAULT_INPUT, label: "System default" }];
+    for (const line of String(listOutput).split("\n")) {
+        const at = line.indexOf("|");
+        const name = (at < 0 ? line : line.slice(0, at)).trim(), label = at < 0 ? name : line.slice(at + 1).trim() || name;
+        if (!name || name === DEFAULT_OUTPUT || name === DEFAULT_INPUT) continue;
+        // an output is recorded through its monitor
+        if (name.endsWith(".monitor")) outputs.push({ value: name, label: label.replace(/^Monitor of /, "") });
+        else inputs.push({ value: name, label });
+    }
+    inputs.push({ value: NO_INPUT, label: "No microphone" });
+    return { outputs, inputs };
+}
+
+/** Saved audio options, with defaults for what's missing; a device that isn't there (unplugged) is the default */
+function audioOptions(saved = {}, devices = null) {
+    const there = (list, v) => typeof v === "string" && v && (!devices || list.some(d => d.value === v));
+    return {
+        output: there(devices?.outputs, saved.audioOutput) ? saved.audioOutput : DEFAULT_OUTPUT,
+        input: there(devices?.inputs, saved.audioInput) || saved.audioInput === NO_INPUT ? saved.audioInput : DEFAULT_INPUT,
+        separateTracks: saved.separateTracks !== false,
+    };
+}
+
+/** gpu-screen-recorder's audio tracks (its -a values) for the audio options */
+function audioTracks({ output, input, separateTracks }) {
+    if (input === NO_INPUT) return [output];
+    const both = `${output}|${input}`;
+    return separateTracks ? [both, output, input] : [both];
+}
+
+/** ffmpeg arguments that title a clip's audio tracks for Medal, without encoding anything again */
+function titleTracksArgs(input, output, count = TRACK_TITLES.length) {
+    const args = ["-v", "error", "-y", "-i", input, "-map", "0", "-c", "copy"];
+    for (let i = 0; i < count; i++) {
+        args.push(`-metadata:s:a:${i}`, `title=${TRACK_TITLES[i]}`, `-disposition:a:${i}`, i === 0 ? "default" : "0");
+    }
+    return [...args, "-movflags", "+faststart", "-f", "mp4", output];
 }
 
 /** "DP-1|2560x1440" lines of `gpu-screen-recorder --list-monitors` as [{ name, width, height }] */
@@ -225,7 +277,7 @@ function heldModifiers(input) {
 const CODECS = { H264: "h264", H265: "hevc", HEVC: "hevc", AV1: "av1" };
 
 /** gpu-screen-recorder replay-mode arguments for Medal's recording settings and the gpu-screen-recorder options */
-function gsrArgs(settings, options, { outputDir, ipcSocket, monitors: list = [] }) {
+function gsrArgs(settings, options, { outputDir, ipcSocket, monitors: list = [], audio = null }) {
     const o = gsrOptions(options);
     const fps = Number(settings.TargetFPS) > 0 ? Math.round(Number(settings.TargetFPS)) : 60;
     const mbps = Number(settings.Bitrate) > 0 ? Number(settings.Bitrate) : 10; // Medal's Bitrate is in Mbps
@@ -252,8 +304,8 @@ function gsrArgs(settings, options, { outputDir, ipcSocket, monitors: list = [] 
         "-fm", String(settings.FpsMode).toUpperCase() === "CFR" ? "cfr" : "vfr",
         "-cr", o.colorRange,
         "-ac", o.audioCodec,
-        // what you hear and your microphone, as one track (the Audio page says so)
-        "-a", "default_output|default_input",
+        // what you hear and your microphone: mixed, then each on its own track (or only mixed)
+        ...audioTracks(audioOptions(options, audio)).flatMap(a => ["-a", a]),
         "-cursor", settings.ShowCursor === false ? "no" : "yes",
         "-v", "no",
         "-fallback-cpu-encoding", "yes",
@@ -266,8 +318,8 @@ function gsrArgs(settings, options, { outputDir, ipcSocket, monitors: list = [] 
 
 // Also: no settings pages, hotkeys or rows for what it can't do (overlays, auto clipping, per-game settings, long
 // recording, bookmarks, screenshots, voice clipping). Recorder Settings: manual capture or off (no whole-session recording), and none of the Windows recorder's sections
-// (game switching, screenshots, game detection). Audio: what is recorded, instead of per-app and microphone options
-// the recorder doesn't have. Quality: no GPU picker (gpu-screen-recorder records on the GPU of
+// (game switching, screenshots, game detection). Audio: the output, microphone and separate tracks, instead of
+// Windows' per-app audio and microphone effects (see audioPage). Quality: no GPU picker (gpu-screen-recorder records on the GPU of
 // the monitor), and gpu-screen-recorder's options under Encoder and Codec.
 /** A renderer patch that hides parts of Medal's pages by their element ids (settings rows carry their anchor id) */
 const hideIds = ids => code => `document.head.append(Object.assign(document.createElement("style"),{textContent:${JSON.stringify(ids.map(i => `#${i}`).join(",") + "{display:none!important}")}}));${code}`;
@@ -308,13 +360,52 @@ const UI_PATCHES = {
         ["hidden rows", hideIds(["voice-clipping", "screen-recording-on-app-start", "switch-to-game-recording-on-game-launch",
             "bookmark-saved", "screenshot-saved", "session-started-and-stopped", "auto-clipping-sound-alerts"])],
     ],
-    "chunks/renderer-Audio.js": [
-        ["what is recorded", /,\(0,(\w+)\.jsx\)\(\w+,\{\}\),\(0,\1\.jsx\)\(\w+,\{\}\)\]\}\);export\{/,
-            `,(0,$1.jsx)("div",{className:"flex flex-col gap-2 rounded-lg bg-neutral-0/4 p-4 text-sm",children:[`
-            + `(0,$1.jsx)("span",{className:"font-medium text-foreground-0",children:"Your speakers and your microphone"}),`
-            + `(0,$1.jsx)("span",{className:"text-foreground-300",children:"On Linux, clips record what you hear (your default output) and your microphone (your default input) together. Pick those devices and their volume in your desktop's sound settings."})]})]});export{`],
+    "chunks/renderer-Audio.js": [["output, microphone and separate tracks", audioPage]],
+    // Medal reads track titles as ffprobe's "title"; ffmpeg 8 and later call a track's title "name"
+    "main.min.js": [
+        ["audio track titles", /(audioStreams:(\w+)\.streams\.map\((\w+)=>\3\.codec_type!=="audio"\?null:\{index:\3\.index,title:\3\.tags\?\.title)/,
+            "$1??$3.tags?.name"],
     ],
 };
+
+/**
+ * The Audio page: instead of Windows' audio and microphone sections, the output and microphone to record and
+ * Separate Audio Tracks, which it gets from and saves to the recorder. If Medal's page changed, a note on what's recorded.
+ */
+function audioPage(code) {
+    const end = /,\(0,(\w+)\.jsx\)\(\w+,\{\}\),\(0,\1\.jsx\)\(\w+,\{\}\)\]\}\);export\{/;
+    const J = code.match(end)?.[1];
+    if (!J) return code;
+    // Medal's names in the minified page: React, its settings section and rows, select and switch
+    const react = code.match(/\(0,(\w+)\.useState\)/);
+    const section = code.match(/\(0,\w+\.jsxs\)\((\w+),\{id:\w+\.anchorId,header:\(0,\w+\.jsx\)\((\w+),\{children:/);
+    const row = code.match(/\(0,\w+\.jsx\)\((\w+),\{id:\w+\.anchorId,title:\(0,\w+\.jsx\)\((\w+),\{children:\(0,\w+\.jsx\)\(\w+,\{\.\.\.\w+\.label\}\)\}\),description:\(0,\w+\.jsx\)\((\w+),\{children:\(0,\w+\.jsx\)\(\w+,\{\.\.\.\w+\.description\}\)\}\),handler:\(0,\w+\.jsx\)\((\w+),\{children:\(0,\w+\.jsx\)\((\w+),\{checked:/);
+    const select = code.match(/\(0,\w+\.jsxs\)\((\w+),\{value:\w+,onValueChange:\w+,children:\[\(0,\w+\.jsx\)\((\w+),\{"aria-labelledby":\w+,className:"w-72",children:\(0,\w+\.jsx\)\((\w+),\{children:/);
+    const items = code.match(/\(0,\w+\.jsx\)\((\w+),\{children:\w+\.map\(\(\w+,\w+\)=>\(0,\w+\.jsx\)\((\w+),\{value:\w+,children:/);
+    if (!react || !section || !row || !select || !items) {
+        return code.replace(end, `,(0,${J}.jsx)("div",{className:"flex flex-col gap-2 rounded-lg bg-neutral-0/4 p-4 text-sm",children:[`
+            + `(0,${J}.jsx)("span",{className:"font-medium text-foreground-0",children:"Your speakers and your microphone"}),`
+            + `(0,${J}.jsx)("span",{className:"text-foreground-300",children:"On Linux, clips record what you hear (your default output) and your microphone (your default input). Pick those devices and their volume in your desktop's sound settings."})]})]});export{`);
+    }
+    const [, R] = react, [, Section, Header] = section, [, Row, Title, Desc, Handler, Switch] = row;
+    const [, Select, Trigger, Value] = select, [, Content, Item] = items;
+    const x = (type, props) => `(0,${J}.jsx)(${type},${props})`;
+    const setting = (id, title, desc, handler) => x(Row, `{id:${JSON.stringify(id)},title:${x(Title, `{children:${JSON.stringify(title)}}`)},description:${x(Desc, `{children:${JSON.stringify(desc)}}`)},handler:${handler}}`);
+    const pick = (key, list, title, desc) => setting(`linux-audio-${key}`, title, desc,
+        x(Handler, `{children:d=>(0,${J}.jsxs)(${Select},{value:o.values.${key},onValueChange:v=>change("${key}",v),children:[`
+            + x(Trigger, `{"aria-labelledby":d,className:"w-72",children:${x(Value, `{children:(o.${list}.find(c=>c.value===o.values.${key})||{label:o.values.${key}}).label}`)}}`)
+            + `,${x(Content, `{children:o.${list}.map(c=>${x(Item, "{value:c.value,children:c.label},c.value")})}`)}]})}`));
+    const component = `var __medalLinuxAudio=()=>{const[o,setO]=${R}.useState(null);${R}.useEffect(()=>{MedalIPC.sendRecorderWSRequest("linuxAudioOptions",{}).then(r=>r&&setO(r))},[]);`
+        + `if(!o)return null;const change=(k,v)=>{setO({...o,values:{...o.values,[k]:v}});MedalIPC.sendRecorderWSRequest("linuxSetAudioOption",{key:k,value:v}).then(r=>r&&setO(r))};`
+        + `return(0,${J}.jsxs)(${Section},{id:"linux-audio",header:${x(Header, '{children:"Recording"}')},children:[`
+        + pick("output", "outputs", "Output", "What you hear. System default follows your desktop's sound settings.") + ","
+        + pick("input", "inputs", "Microphone", "The microphone to record. System default follows your desktop's sound settings.") + ","
+        + setting("linux-audio-separate-tracks", "Separate Audio Tracks",
+            "Also saves what you hear and your microphone on tracks of their own, so you can mute or turn down either one in Medal's editor. Players play the mixed track.",
+            x(Handler, `{children:${x(Switch, `{checked:o.values.separateTracks,onCheckedChange:v=>change("separateTracks",v)}`)}}`))
+        + `]})};`;
+    return component + code.replace(end, `,(0,${J}.jsx)(__medalLinuxAudio,{})]});export{`);
+}
 
 /** The Quality page with gpu-screen-recorder's options, which it gets from and saves to the recorder */
 function qualityPage(code) {
@@ -368,7 +459,7 @@ function install() {
         fs.mkdirSync(path.dirname(optionsFile), { recursive: true });
         fs.writeFileSync(optionsFile, JSON.stringify(options, null, 4) + "\n");
     };
-    let fields = GSR_FIELDS, screens = [];
+    let fields = GSR_FIELDS, screens = [], devices = null;
 
     const onPath = cmd => (process.env.PATH || "").split(":").some(d => {
         try { fs.accessSync(path.join(d, cmd), fs.constants.X_OK); return true; } catch { return false; }
@@ -390,7 +481,7 @@ function install() {
     });
 
     const medal = {};
-    let ws = null, recorder = null, gsr = null, gsrRunning = "", shortcuts = [], nextId = 1, ipcSocket = "";
+    let ws = null, recorder = null, gsr = null, gsrRunning = "", gsrTracks = 1, shortcuts = [], nextId = 1, ipcSocket = "";
     const pending = new Map();
 
     const send = msg => ws?.readyState === WebSocket.OPEN && (ws.send(JSON.stringify({ jsonrpc: "2.0", ...msg })), true);
@@ -417,10 +508,11 @@ function install() {
         if (!how) return warn("gpu-screen-recorder is not installed; run install.sh again to install it");
         fs.mkdirSync(how.socketDir, { recursive: true });
         const socket = path.join(how.socketDir, `medaltv-gsr-${process.pid}.sock`);
-        const args = [...how.pre, ...gsrArgs(medal, options, { outputDir, ipcSocket: socket, monitors: screens })];
+        const args = [...how.pre, ...gsrArgs(medal, options, { outputDir, ipcSocket: socket, monitors: screens, audio: devices })];
         if (gsr && gsrRunning === args.join("\0")) return;
         stopGsr();
         gsrRunning = args.join("\0");
+        gsrTracks = audioTracks(audioOptions(options, devices)).length;
         ipcSocket = socket;
         log(how.cmd, args.join(" "));
         const child = spawn(how.cmd, args, { stdio: ["ignore", "pipe", "pipe"] });
@@ -507,10 +599,27 @@ function install() {
         n.show();
     }
 
+    /** Titles a clip's audio tracks for Medal's editor (see TRACK_TITLES); a clip that can't be titled stays as it is */
+    const titleTracks = file => new Promise(resolve => {
+        const tmp = path.join(path.dirname(file), `.${path.basename(file, ".mp4")}.titled.mp4`);
+        execFile("ffmpeg", titleTracksArgs(file, tmp), { timeout: 120000 }, err => {
+            try {
+                if (err) throw err;
+                fs.renameSync(tmp, file);
+            } catch (e) {
+                fs.rmSync(tmp, { force: true });
+                warn(`could not title the audio tracks of ${file}: ${String(e.message).trim()}`);
+            }
+            resolve();
+        });
+    });
+
     async function clip(seconds) {
         clipSound().catch(() => {});
+        const tracks = gsrTracks;
         const file = await saveReplay(seconds);
         log(`saved the last ${seconds} s to ${file}`);
+        if (tracks === TRACK_TITLES.length) await titleTracks(file);
         clipNotice(seconds).catch(() => {});
         await call("contentCreate", {
             uuid: randomUUID(),
@@ -621,7 +730,23 @@ function install() {
 
     async function findMonitors() {
         screens = monitors(await gsrQuery("--list-monitors"));
-
+    }
+    async function findAudioDevices() {
+        const out = await gsrQuery("--list-audio-devices");
+        devices = out.trim() ? audioDevices(out) : null;
+    }
+    async function audioSettings() {
+        await findAudioDevices();
+        return { ...(devices ?? audioDevices("")), values: audioOptions(options, devices) };
+    }
+    // the Audio page's choices, saved with gpu-screen-recorder's options
+    const AUDIO_KEYS = { output: "audioOutput", input: "audioInput", separateTracks: "separateTracks" };
+    function setAudioOption({ key, value } = {}) {
+        if (!AUDIO_KEYS[key]) return null;
+        if (key === "separateTracks" ? typeof value !== "boolean" : typeof value !== "string" || !value) return null;
+        saveOptions({ ...options, [AUDIO_KEYS[key]]: value });
+        startGsr();
+        return { ...(devices ?? audioDevices("")), values: audioOptions(options, devices) };
     }
     const optionValues = () => gsrOptions(options, fields);
     async function recorderOptions() {
@@ -652,7 +777,7 @@ function install() {
         if (options.defaultsSet) return;
         const defaults = medalDefaults(screens.find(m => m.name === captureTarget(medal.MonitorDeviceName, screens)));
         await update({}, defaults);
-        saveOptions({ defaultsSet: 1, uploadsOff: 1 });
+        saveOptions({ ...options, defaultsSet: 1, uploadsOff: 1 });
         log("set gpu-screen-recorder's defaults:", JSON.stringify(defaults));
     }
 
@@ -746,6 +871,8 @@ function install() {
             case "linuxRecorderOptions": return recorderOptions();
             case "activeDisplays": return findMonitors().then(() => activeDisplays(screens));
             case "linuxSetRecorderOption": return setRecorderOption(params);
+            case "linuxAudioOptions": return audioSettings();
+            case "linuxSetAudioOption": return setAudioOption(params);
         }
     }
 
@@ -758,7 +885,7 @@ function install() {
             log(`connected to Medal on port ${rec.port}`);
             try {
                 await call("handshake", { preferredVersion: 1, supportedVersions: [1] });
-                await findMonitors();
+                await Promise.all([findMonitors(), findAudioDevices()]);
                 onSettings(await call("recordingSettings"));
                 await setDefaults().catch(e => warn("could not set gpu-screen-recorder's defaults:", e.message));
                 await call("recordingReady");
@@ -802,6 +929,6 @@ function install() {
 
 module.exports = {
     HOOK, PATCHES, hideIds, exposeGameLookup, vdfValues, steamAppId, UI_PATCHES, GSR_FIELDS, patchRecorder, qualityPage, applySettings, hotkeys, clipLength, accelerator,
-    keyName, heldModifiers, gsrOptions, gsrArgs, monitors, activeDisplays, captureTarget, medalResolution, medalDefaults,
+    keyName, heldModifiers, gsrOptions, gsrArgs, audioDevices, audioOptions, audioTracks, titleTracksArgs, TRACK_TITLES, audioPage, monitors, activeDisplays, captureTarget, medalResolution, medalDefaults,
     medalCodecs, install,
 };
