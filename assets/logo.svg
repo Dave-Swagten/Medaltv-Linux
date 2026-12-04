@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="medaltv-linux">
+<path d="M20 4h10l6 16h-10z" fill="#8bb52a"/>
+<path d="M44 4H34l-6 16h10z" fill="#b8e63c"/>
+<circle cx="32" cy="38" r="21" fill="#b8e63c"/>
+<circle cx="32" cy="38" r="15.5" fill="#121212"/>
+<path d="M23.5 32.5l6 5.5-6 5.5" fill="none" stroke="#b8e63c" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="32" y="42" width="9.5" height="3.6" rx="1.8" fill="#b8e63c"/>
+</svg>

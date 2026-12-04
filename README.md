@@ -1,28 +1,88 @@
-# medaltv-linux
+<p align="center">
+  <img src="assets/banner.svg" alt="medaltv-linux: Medal's desktop app on Linux" width="100%">
+</p>
 
-Runs the [Medal](https://medal.tv) desktop app on Linux, with [MedalMod](https://github.com/Dave-Swagten/MedalMod).
-Unofficial: Medal has no Linux app and does not support this.
+<p align="center">
+  <b>Runs the <a href="https://medal.tv">Medal</a> desktop app on Linux.</b><br>
+  Your library, editing, uploading, and clips with Medal's own hotkey, recorded by gpu-screen-recorder.
+</p>
 
-Questions and help: [MedalMod Discord](https://discord.gg/mXCenfP9kk). Bugs: [GitHub issues](https://github.com/Dave-Swagten/medaltv-linux/issues).
+<p align="center">
+  <a href="https://github.com/Dave-Swagten/medaltv-linux/releases/latest"><img src="https://img.shields.io/github/v/release/Dave-Swagten/medaltv-linux?style=flat-square&labelColor=14160f&color=b8e63c&label=release" alt="Latest release"></a>
+  <a href="https://github.com/Dave-Swagten/medaltv-linux/stargazers"><img src="https://img.shields.io/github/stars/Dave-Swagten/medaltv-linux?style=flat-square&labelColor=14160f&color=b8e63c&logo=github&logoColor=white" alt="Stars"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-b8e63c?style=flat-square&labelColor=14160f" alt="License: GPL-3.0"></a>
+  <img src="https://img.shields.io/badge/Wayland%20%26%20X11-supported-b8e63c?style=flat-square&labelColor=14160f&logo=linux&logoColor=white" alt="Wayland and X11">
+  <a href="https://discord.gg/mXCenfP9kk"><img src="https://img.shields.io/badge/Discord-join-5865F2?style=flat-square&labelColor=14160f&logo=discord&logoColor=white" alt="Discord"></a>
+</p>
+
+<p align="center">
+  <a href="#-install">Install</a> &nbsp;•&nbsp;
+  <a href="#-recording-clips">Recording clips</a> &nbsp;•&nbsp;
+  <a href="#-updates">Updates</a> &nbsp;•&nbsp;
+  <a href="#-notes">Notes</a> &nbsp;•&nbsp;
+  <a href="https://github.com/Dave-Swagten/MedalMod">MedalMod</a> &nbsp;•&nbsp;
+  <a href="https://discord.gg/mXCenfP9kk">Discord</a>
+</p>
+
+<p align="center">
+  <img src="assets/overview.png" alt="Medal on Linux, with MedalMod's Overview page in its settings" width="100%">
+</p>
+
+<table>
+  <tr>
+    <td width="33%" valign="top">
+      <img src="assets/icons/download.svg" width="40" alt=""><br>
+      <b>Straight from Medal</b><br>
+      <sub>Downloads Medal's official Windows release from Medal's own update feed. This repo has none of Medal's files.</sub>
+    </td>
+    <td width="33%" valign="top">
+      <img src="assets/icons/record.svg" width="40" alt=""><br>
+      <b>Clips like on Windows</b><br>
+      <sub>Medal's clip hotkey, quality settings and clip sound, recorded by gpu-screen-recorder.</sub>
+    </td>
+    <td width="33%" valign="top">
+      <img src="assets/icons/gamepad.svg" width="40" alt=""><br>
+      <b>Knows your game</b><br>
+      <sub>Steam games, native or through Proton, show up in Medal and their clips are filed under them.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" valign="top">
+      <img src="assets/icons/keyboard.svg" width="40" alt=""><br>
+      <b>Hotkeys on Wayland</b><br>
+      <sub>Through your desktop's global shortcuts on KDE Plasma, GNOME and others. On X11 Medal grabs them itself.</sub>
+    </td>
+    <td width="33%" valign="top">
+      <img src="assets/icons/refresh.svg" width="40" alt=""><br>
+      <b>Keeps itself current</b><br>
+      <sub>Checks for a new Medal and MedalMod every time it starts, and rebuilds when there is one.</sub>
+    </td>
+    <td width="33%" valign="top">
+      <img src="assets/icons/plug.svg" width="40" alt=""><br>
+      <b>MedalMod included</b><br>
+      <sub><a href="https://github.com/Dave-Swagten/MedalMod">MedalMod</a>'s plugins and themes: no ads, no tracking, Catppuccin.</sub>
+    </td>
+  </tr>
+</table>
 
 > [!WARNING]
 > This project is not made, endorsed or supported by Medal. It runs Medal's app in a modified way, which may go
 > against [Medal's Terms](https://medal.tv/terms), under which Medal can suspend or delete accounts. Use it at
 > your own risk. A Medal update can break it; please report that here, not to Medal's support.
 
-Medal's app is Electron. `install.sh` downloads Medal's official Windows release from Medal's own
-update feed, runs its app code on Linux Electron of the same version, and swaps the few
-Windows-only parts for Linux ones. **This repo contains none of Medal's files**; everything of
-Medal's is downloaded from Medal on your machine.
+## ✅ What works
 
-What works: signing in, your library, editing, uploading, the tray, and **recording clips like on Windows**: Medal's
-clip hotkey, its quality settings and clip sound, and the Steam game you're playing, with
-[gpu-screen-recorder](https://git.dec05eba.com/gpu-screen-recorder/about/) in place of Medal's Windows recorder.
-What doesn't (yet): Medal's in-game overlay (a desktop notification says a clip was saved instead), detecting games
-not from Steam (their clips go under Screen Recording), long recordings, bookmarks, screenshots and mouse-button
-hotkeys.
+| Works | Not yet |
+| --- | --- |
+| Signing in, your library, editing and uploading | Medal's in-game overlay (a desktop notification says a clip was saved instead) |
+| The tray, autostart and Medal's window buttons | Detecting games not from Steam (their clips go under Screen Recording) |
+| Clip hotkeys, quality settings and the clip sound | Long recordings, bookmarks and screenshots |
+| The Steam game you're playing | Mouse-button hotkeys |
 
-## Install
+Medal's app is Electron. `install.sh` runs Medal's app code on Linux Electron of the same version and swaps the few
+Windows-only parts for Linux ones. Everything of Medal's is downloaded from Medal, on your machine.
+
+## 📦 Install
 
 Needs `curl`, `unzip`, **Python 3.14+** (Medal's packages use Zstandard zip compression) and `ffmpeg`
 (Medal uses it to import and edit clips). `sqlite3` is optional. If gpu-screen-recorder isn't installed, `install.sh`
@@ -43,7 +103,7 @@ Start Medal from your app menu, or run `medaltv`.
 MedalMod comes from MedalMod's latest GitHub release, which is built from its `main` branch. `./install.sh --no-medalmod` skips it
 (delete `~/.local/share/medaltv-linux/no-medalmod` to undo).
 
-## Updates
+## 🔄 Updates
 
 `medaltv` checks Medal's feed and MedalMod's releases every time it starts, and rebuilds when
 either has a new version. Medal's own updater is turned off. Run `./install.sh` any time to check by hand.
@@ -52,9 +112,9 @@ medaltv-linux itself doesn't update on its own: `git pull && ./install.sh` in yo
 newer [release](https://github.com/Dave-Swagten/medaltv-linux/releases). Watch the repo's releases on GitHub (Watch ›
 Custom › Releases) to hear about new ones.
 
-## Recording clips
+## 🎬 Recording clips
 
-Set it up in Medal's settings and press the clip hotkey: F8 saves the last 30 seconds. `recorder.js` stands in for
+Set it up in Medal's settings and press the clip hotkey: **F8 saves the last 30 seconds**. `recorder.js` stands in for
 Medal's Windows recorder: Medal starts it, it keeps gpu-screen-recorder recording in the background, and each clip
 goes straight into your library, saved in `~/Videos/Medal/Clips/Screen Recording`. Medal's clip sound plays when you
 press the hotkey, and a desktop notification says when the clip is saved (Notifications › Enable Desktop
@@ -68,7 +128,9 @@ The first time, the recorder sets Medal up with gpu-screen-recorder's own defaul
 resolution, 60 fps, a constant 40 Mbps, H264 and Opus (Medal's are 720p and 10 Mbps), and Uploads to **Never**, so
 clips stay on your PC until you upload them. Change any of it in Medal afterwards.
 
-What each settings page does on Linux:
+<details>
+<summary><b>What each settings page does on Linux</b></summary>
+<br>
 
 - **Capture Hotkeys**: clip hotkeys and their lengths; click one and press the new keys. On Wayland they go through
   your desktop's global shortcuts (the GlobalShortcuts portal: KDE Plasma, GNOME and others), which may ask you to
@@ -94,13 +156,17 @@ Recording and Auto Clip buttons in the top bar; game switching and game detectio
 administrator and GPU scheduling options; and sounds for things that never happen. Your saved settings for them are
 kept.
 
+</details>
+
 `NO_RECORDER=1 medaltv` (Medal's own switch) starts Medal without the recorder and with its settings pages as they
 are. If you also run gpu-screen-recorder's own app with replay on, you record twice; turn its replay off.
 
-### Clips from other recorders
+<details>
+<summary><b>Clips from other recorders (OBS, gpu-screen-recorder's app)</b></summary>
+<br>
 
-You don't need this to record with Medal. To add clips from another recorder (OBS, gpu-screen-recorder's own app),
-turn on MedalMod's **ClipFolderImport** plugin (Settings › MedalMod › Plugins). It adds every video saved into
+You don't need this to record with Medal. To add clips from another recorder, turn on MedalMod's
+**ClipFolderImport** plugin (Settings › MedalMod › Plugins). It adds every video saved into
 `~/Videos/MedalImport` to your Medal library, then deletes it from that folder (Medal keeps its own copy in
 `~/Videos/Medal/Imports`; that can be turned off in the plugin's settings). It does not look in subfolders.
 
@@ -116,7 +182,9 @@ open the replay settings, switch to **Advanced view** (the General section only 
   replays in a subfolder named after the game, which the plugin does not see.
 - **Name the video file after the captured application**: **Yes** (the default). This puts the game in the name.
 
-## Notes
+</details>
+
+## 📝 Notes
 
 - Medal runs without Chromium's sandbox (`--no-sandbox`), which needs a root-owned setuid helper.
   To use it: `sudo chown root ~/.local/share/medaltv-linux/app/chrome-sandbox && sudo chmod 4755 ~/.local/share/medaltv-linux/app/chrome-sandbox`,
@@ -126,20 +194,29 @@ open the replay settings, switch to **Advanced view** (the General section only 
 - Uninstall: `./install.sh --uninstall`. Your Medal data (`~/.config/Medal`) and clips (`~/Videos/Medal`,
   imported ones in `~/Videos/Medal/Imports`) stay.
 
-## Development
+<details>
+<summary><b>💻 Development</b></summary>
+<br>
 
 `install.sh` does the work; `medalpkg.py` reads Medal's package feed and packages (and takes the clip sound out of
-Medal's Windows recorder); `loader.js`
-becomes `resources/app/index.js`, stubs the Windows-only modules and turns on Medal's Windows tray icon and
-window buttons (which Medal only has on Windows) and Automatic Startup before starting Medal (or MedalMod). `recorder.js` is Medal's
-recorder for Linux (how it works is at its top); `portal.js` binds its hotkeys through the desktop's GlobalShortcuts
-portal.
+Medal's Windows recorder); `loader.js` becomes `resources/app/index.js`, stubs the Windows-only modules and turns on
+Medal's Windows tray icon and window buttons (which Medal only has on Windows) and Automatic Startup before starting
+Medal (or MedalMod). `recorder.js` is Medal's recorder for Linux (how it works is at its top); `portal.js` binds its
+hotkeys through the desktop's GlobalShortcuts portal.
 
 ```sh
 python3 -m unittest discover -s tests
 node --test tests/   # MEDAL_ASAR=<folder with _app.asar extracted> also checks recorder.js's patches against Medal
 ```
 
+</details>
+
+## 💬 Community
+
+Questions and help: **[MedalMod Discord](https://discord.gg/mXCenfP9kk)**. Bugs: [GitHub issues](https://github.com/Dave-Swagten/medaltv-linux/issues).
+
 ## License
 
 [GPL-3.0](LICENSE), like MedalMod. Medal itself is Medal B.V.'s and is not covered by this license.
+
+<p align="center"><br><img src="assets/logo.svg" width="48" alt="medaltv-linux"></p>
