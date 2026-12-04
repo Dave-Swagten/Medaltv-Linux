@@ -35,6 +35,9 @@ git clone https://github.com/Dave-Swagten/medaltv-linux && cd medaltv-linux
 ./install.sh
 ```
 
+Without git: download the [latest release](https://github.com/Dave-Swagten/medaltv-linux/releases/latest)
+(Source code, tar.gz), extract it and run `./install.sh` in it. The folder can be deleted afterwards.
+
 Start Medal from your app menu, or run `medaltv`.
 
 MedalMod comes from MedalMod's latest GitHub release, which is built from its `main` branch. `./install.sh --no-medalmod` skips it
@@ -44,6 +47,10 @@ MedalMod comes from MedalMod's latest GitHub release, which is built from its `m
 
 `medaltv` checks Medal's feed and MedalMod's releases every time it starts, and rebuilds when
 either has a new version. Medal's own updater is turned off. Run `./install.sh` any time to check by hand.
+
+medaltv-linux itself doesn't update on its own: `git pull && ./install.sh` in your clone, or run `./install.sh` from a
+newer [release](https://github.com/Dave-Swagten/medaltv-linux/releases). Watch the repo's releases on GitHub (Watch ›
+Custom › Releases) to hear about new ones.
 
 ## Recording clips
 
