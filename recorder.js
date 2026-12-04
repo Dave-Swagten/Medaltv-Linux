@@ -515,7 +515,12 @@ function install() {
         gsrTracks = audioTracks(audioOptions(options, devices)).length;
         ipcSocket = socket;
         log(how.cmd, args.join(" "));
-        const child = spawn(how.cmd, args, { stdio: ["ignore", "pipe", "pipe"] });
+        // will-quit doesn't run when Medal is killed, crashes or restarts with app.exit(), which left the recorder
+        // running with its replay buffer. setpriv asks the kernel to stop it when Medal goes, however it goes.
+        // (Flatpak's sandbox already dies with its parent.)
+        const withParent = onPath("setpriv") ? ["setpriv", "--pdeathsig", "INT", "--"] : [];
+        const [cmd, ...cmdArgs] = [...withParent, how.cmd, ...args];
+        const child = spawn(cmd, cmdArgs, { stdio: ["ignore", "pipe", "pipe"] });
         gsr = child;
         const out = d => String(d).trim().split("\n").forEach(l => l && log("gsr:", l));
         child.stdout.on("data", out);
