@@ -47,7 +47,13 @@ test("the patches match Medal's code", { skip: !asar || !existsSync(asar) }, () 
     const modes = r.UI_PATCHES["chunks/renderer-RecorderModes.js"][0];
     assert.ok(read("chunks/renderer-RecorderModes.js").replace(modes[1], modes[2]).includes("!1&&(0,"));
     assert.ok(r.qualityPage(read("chunks/renderer-Quality.js")).includes("(__medalLinuxGsr,{})"));
+    const rs = r.UI_PATCHES["chunks/renderer-RecorderSettings.js"];
+    const recorderPage = rs.reduce((code, [, find, replace]) => typeof find === "function" ? find(code) : code.replace(find, replace), read("chunks/renderer-RecorderSettings.js"));
+    assert.match(recorderPage, /\(0,\w+\.jsx\)\(\w+,\{\}\),\(0,\w+\.jsx\)\(__medalLinuxMonitorSection,\{\}\)\]\}\);export\{/);
     assert.ok(r.audioPage(read("chunks/renderer-Audio.js")).includes("(__medalLinuxAudio,{})"));
+    const menu = r.statusMenu(read("renderer.min.js"));
+    for (const part of ["(__medalLinuxMonitor,{})", "(__medalLinuxMic,{})"]) assert.ok(menu.includes(part), part);
+    assert.match(menu, /RecordingEnabled\),\w+=!0/);
     assert.ok(r.exposeGameLookup(main).endsWith(";globalThis.__medalLinuxGameId=Nme;") || /__medalLinuxGameId=\w+;$/.test(r.exposeGameLookup(main)));
 });
 
@@ -184,4 +190,39 @@ test("portal: triggers, ids and D-Bus messages", () => {
     const msg = p.decodeMessage(raw);
     assert.equal(msg.serial, 7);
     assert.deepEqual(msg.body, ["/s", [["id", { description: "d" }]], "", { handle_token: "t" }]);
+});
+
+test("otherRecorders finds recorders Medal didn't start, and which app started them", () => {
+    const procs = [
+        { pid: 1, ppid: 0, comm: "systemd", argv0: "/sbin/init" },
+        { pid: 100, ppid: 1, comm: "medal", argv0: "/home/u/.local/share/medaltv-linux/app/medal" },
+        // Medal's own, through setpriv (same pid after exec) and its kms server
+        { pid: 101, ppid: 100, comm: "gpu-screen-reco", argv0: "gpu-screen-recorder" },
+        { pid: 102, ppid: 101, comm: "gsr-kms-server", argv0: "/usr/bin/gsr-kms-server" },
+        // another clipper, through a shell
+        { pid: 200, ppid: 1, comm: "viceclipper", argv0: "/usr/bin/viceclipper" },
+        { pid: 201, ppid: 200, comm: "sh", argv0: "/bin/sh" },
+        { pid: 202, ppid: 201, comm: "gpu-screen-reco", argv0: "/usr/bin/gpu-screen-recorder" },
+        // left over from an app that's gone
+        { pid: 300, ppid: 1, comm: "gpu-screen-reco", argv0: "gpu-screen-recorder" },
+    ];
+    assert.deepEqual(r.otherRecorders(procs, 100), [{ pid: 202, by: "viceclipper" }, { pid: 300, by: null }]);
+    assert.deepEqual(r.otherRecorders(procs.filter(p => p.pid < 200), 100), []);
+});
+
+test("otherRecordersText names the apps, or says it's left over", () => {
+    assert.match(r.otherRecordersText([{ pid: 1, by: "viceclipper" }]), /^viceclipper is also recording your screen/);
+    assert.match(r.otherRecordersText([{ pid: 1, by: "a" }, { pid: 2, by: "b" }]), /^a and b are also/);
+    assert.match(r.otherRecordersText([{ pid: 1, by: null }]), /^Another gpu-screen-recorder is running \(probably left over\)/);
+});
+
+test("monitorField lists the monitors with their sizes", () => {
+    assert.deepEqual(r.monitorField([{ name: "DP-1", width: 2560, height: 1440 }, { name: "HDMI-A-1", width: 0, height: 0 }]), {
+        key: "monitor", label: "Monitor", default: "DP-1",
+        choices: [{ value: "DP-1", label: "DP-1 (2560×1440)" }, { value: "HDMI-A-1", label: "HDMI-A-1" }],
+    });
+});
+
+test("statusMenu leaves code it doesn't recognise alone", () => {
+    assert.equal(r.statusMenu("const a=1;"), "const a=1;");
 });

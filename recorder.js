@@ -13,8 +13,9 @@
 // The first time, Medal's quality settings are set to gpu-screen-recorder's defaults.
 //
 // It also changes Medal's settings pages (UI_PATCHES): Recorder Settings only offers manual capture or recording off,
-// Quality gets a row of gpu-screen-recorder's own options and Audio the devices and tracks to record, kept in
-// ~/.config/medaltv-linux/recorder.json.
+// and gets the monitor to record (instead of the Screen Recording page); Quality gets a row of gpu-screen-recorder's
+// own options and Audio the devices and tracks to record, kept in ~/.config/medaltv-linux/recorder.json. The top bar's
+// recorder menu picks the monitor and microphone, without Windows' game and desktop capture picker.
 //
 // gpu-screen-recorder is the one on PATH, or else the Flathub app (install.sh installs one of them).
 // NO_RECORDER=1 (Medal's own switch) turns all this off.
@@ -162,6 +163,48 @@ function monitors(listOutput) {
 /** The monitors as Medal's recorder lists them (for Screen Recording › Monitor Selection) */
 function activeDisplays(list) {
     return list.map((m, i) => ({ DeviceName: m.name, IsPrimaryScreen: i === 0, Width: m.width, Height: m.height }));
+}
+
+/** The monitor to record, as a recorder option (Quality page and the top bar's menu); it's Medal's MonitorDeviceName */
+function monitorField(list) {
+    return {
+        key: "monitor", label: "Monitor", default: list[0]?.name,
+        choices: list.map(m => ({ value: m.name, label: m.width && m.height ? `${m.name} (${m.width}×${m.height})` : m.name })),
+    };
+}
+
+/** Programs that start other programs; the app behind a recorder is the first ancestor that isn't one */
+const exeName = argv0 => String(argv0 || "").split("/").pop();
+const LAUNCHERS = new Set(["sh", "bash", "dash", "zsh", "fish", "setpriv", "flatpak", "bwrap", "flatpak-spawn", "env", "nohup", "setsid"]);
+/**
+ * gpu-screen-recorders that Medal didn't start, from `procs` ([{ pid, ppid, comm, argv0 }]), each with the app that
+ * started it: { pid, by } (by is null for one whose app is gone, e.g. left over from a crash)
+ */
+function otherRecorders(procs, medalPid) {
+    const byPid = new Map(procs.map(p => [p.pid, p]));
+    const ancestors = p => {
+        const out = [];
+        for (let q = byPid.get(p.ppid); q && out.length < 64; q = byPid.get(q.ppid)) out.push(q);
+        return out;
+    };
+    return procs
+        .filter(p => exeName(p.argv0) === "gpu-screen-recorder")
+        .map(p => ({ p, up: ancestors(p) }))
+        .filter(({ p, up }) => p.pid !== medalPid && !up.some(q => q.pid === medalPid))
+        // a gpu-screen-recorder started by another one (its kms server or a flatpak's) is the same recording
+        .filter(({ up }) => !up.some(q => exeName(q.argv0) === "gpu-screen-recorder"))
+        .map(({ p, up }) => {
+            const app = up.find(q => !LAUNCHERS.has(q.comm));
+            return { pid: p.pid, by: !app || app.pid === 1 || app.comm === "systemd" ? null : app.comm };
+        });
+}
+
+/** What Medal's notice says about other recorders in its way */
+function otherRecordersText(list) {
+    const apps = [...new Set(list.map(r => r.by).filter(Boolean))];
+    const who = apps.length ? `${apps.join(" and ")} ${apps.length > 1 ? "are" : "is"} also recording your screen`
+        : "Another gpu-screen-recorder is running (probably left over)";
+    return `${who}, which can keep Medal from recording. Close it, and Medal starts recording again within a few seconds.`;
 }
 
 /** What to record: the chosen monitor if it's there, or else the first monitor */
@@ -332,6 +375,7 @@ const UI_PATCHES = {
     ],
     "chunks/renderer-RecorderSettings.js": [
         ["only the recording mode", /(\(0,(\w+)\.jsx\)\(\w+,\{\}\)),\(0,\2\.jsx\)\(\w+,\{\}\),\(0,\2\.jsx\)\(\w+,\{\}\),\(0,\2\.jsx\)\(\w+,\{\}\)\]\}\);export\{/, "$1]});export{"],
+        ["the monitor to record", recorderMonitorPage],
     ],
     "chunks/renderer-Quality.js": [["gpu-screen-recorder options", qualityPage]],
     // pages for what the recorder can't do: webcam/keyboard overlays, auto clipping, per-game settings
@@ -339,6 +383,8 @@ const UI_PATCHES = {
         hideSettingsLink("Video Overlays", "video-overlays"),
         hideSettingsLink("Auto Clipping", "auto-clipping"),
         hideSettingsLink("Custom Game Settings", "custom-game-settings"),
+        // its one row that works, the monitor, is on the Quality page and in the top bar's menu
+        hideSettingsLink("Screen Recording", "screen-recording"),
     ],
     // hotkeys: only clips (no long recording, bookmarks or screenshots), everywhere Medal lists them (the settings page,
     // the top bar), and only Clip in Add Hotkey
@@ -357,6 +403,7 @@ const UI_PATCHES = {
             "$1return null;$2"],
         // voice clipping (a Windows speech model), screen recording on start / switching to game capture (it's
         // always the monitor), and sounds for bookmarks, screenshots, sessions and auto clips
+        ["monitor and microphone in the top bar's menu", statusMenu],
         ["hidden rows", hideIds(["voice-clipping", "screen-recording-on-app-start", "switch-to-game-recording-on-game-launch",
             "bookmark-saved", "screenshot-saved", "session-started-and-stopped", "auto-clipping-sound-alerts"])],
     ],
@@ -407,6 +454,72 @@ function audioPage(code) {
     return component + code.replace(end, `,(0,${J}.jsx)(__medalLinuxAudio,{})]});export{`);
 }
 
+/**
+ * The top bar's recorder menu (click "Waiting for game"): Video capture source (Windows' game or desktop capture) becomes
+ * the monitor to record, and Microphone source (Windows' devices) the microphone the recorder records, both the
+ * recorder's own choices. The "waiting for game" box no longer opens Windows' game and desktop picker.
+ */
+function statusMenu(code) {
+    // Medal's names: the menu, its capture source and microphone rows, and the row, icon, label and select components
+    const menu = code.match(/,\w+=\(\{category:\w+,onClose:\w+,onOpenCaptureSource:\w+\}\)=>\(0,(\w+)\.jsxs\)\(\w+,\{children:\[[^\]]*?\(0,\1\.jsx\)\((\w+),\{category:\w+,onOpenCaptureSource:\w+\}\),[^\]]*?\(0,\1\.jsx\)\((\w+),\{\}\),\(0,\1\.jsx\)\(\w+,\{onClose:\w+\}\),\(0,\1\.jsx\)\(\w+,\{onClose:\w+\}\)\]\}\)/);
+    const mic = code.match(/,(\w+)=\(\)=>\{const\{value:\w+,set:\w+,loading:\w+\}=\w+\(\w+\.MicEnabled\)/);
+    const row = code.match(/\(0,(\w+)\.jsx\)\((\w+),\{label:\(0,\1\.jsxs\)\("div",\{className:"flex items-center gap-1 overflow-hidden",children:\[\(0,\1\.jsx\)\((\w+),\{shape:"microphone-filled",size:20,className:"text-foreground-0"\}\),\(0,\1\.jsx\)\((\w+),\{className:"whitespace-normal"/);
+    const select = code.match(/handler:\w+&&\(0,(\w+)\.jsxs\)\((\w+),\{className:\w+\?"w-44":"w-32",children:\[\(0,\1\.jsxs\)\((\w+),\{value:\w+\?\w+:\w+,onValueChange:\w+,children:\[\(0,\1\.jsx\)\((\w+),\{id:\w+,"aria-label":.{0,200}?,className:"h-8 w-full",children:\(0,\1\.jsx\)\((\w+),\{className:"text-xs"/);
+    const items = code.match(/\(0,\w+\.jsxs\)\((\w+),\{className:"min-w-max whitespace-nowrap",side:"bottom",sideOffset:6,align:"end",children:\[\(0,\w+\.jsx\)\((\w+),\{className:"text-xs",value:/);
+    const react = code.match(/\(0,(\w+)\.useState\)\(!1\),\w+=\w+\(\),\w+=\w+==="Auto"/);
+    const waiting = /(=\(\{onOpenCaptureSource:\w+\}\)=>\{const\{activeGames:\w+,currentPlayingGame:\w+\}=\w+\(\),\{value:\w+\}=\w+\(\w+\.RecordingEnabled\),\w+=)\w+\(\)/;
+    if (!menu || !mic || mic[1] !== menu[3] || !row || !select || !items || !react || !waiting.test(code)) return code;
+    const [whole, J, Source, Mic] = menu, [, , Row, Icon, Label] = row, [, , Handler, Select, Trigger, Value] = select, [, Content, Item] = items, [, R] = react;
+    const x = (type, props) => `(0,${J}.jsx)(${type},${props})`;
+    // a row of the menu with a dropdown, filled from and saved to the recorder
+    // previews: what each monitor shows, above its name in the list (fetched when the list opens)
+    const selectRow = (name, icon, label, get, set, key, list, previews = false) => `var ${name}=()=>{const[o,setO]=${R}.useState(null);`
+        + `const[shots,setShots]=${R}.useState({});const loadShots=()=>${previews ? `MedalIPC.sendRecorderWSRequest("linuxMonitorPreviews",{}).then(r=>r&&setShots(r))` : "0"};`
+        + `${R}.useEffect(()=>{MedalIPC.sendRecorderWSRequest("${get}",{}).then(r=>r&&setO(r));loadShots()},[]);if(!o)return null;`
+        + `const list=${list},value=o.values.${key},current=list.find(c=>c.value===value);`
+        + `const change=v=>{if(v==null||v===value)return;setO({...o,values:{...o.values,${key}:v}});MedalIPC.sendRecorderWSRequest("${set}",{key:"${key}",value:v}).then(r=>r&&setO(r))};`
+        + `return ${x(Row, `{label:(0,${J}.jsxs)("div",{className:"flex items-center gap-1 overflow-hidden",children:[${x(Icon, `{shape:"${icon}",size:20,className:"text-foreground-0"}`)},${x(Label, `{className:"whitespace-normal",children:"${label}"}`)}]}),`
+            + `handler:${x(Handler, `{className:"w-44",children:(0,${J}.jsxs)(${Select},{value,onValueChange:change,onOpenChange:open=>open&&loadShots(),children:[`
+                + x(Trigger, `{"aria-label":"${label}",className:"h-8 w-full",children:${x(Value, `{className:"text-xs",children:current?current.label:value}`)}}`)
+                + `,${x(Content, `{className:"min-w-max whitespace-nowrap",side:"bottom",sideOffset:6,align:"end",children:list.map(c=>${x(Item, `{className:"text-xs",value:c.value,children:shots[c.value]?(0,${J}.jsxs)("span",{className:"flex flex-col gap-1 py-1",children:[`
+                    + `${x('"img"', '{src:shots[c.value],alt:"",className:"aspect-video rounded-md object-cover",style:{width:192}}')},c.label]}):c.label},c.value`)})}`)}]})}`)}}`)}};`;
+    const components = selectRow("__medalLinuxMonitor", "screen-recording-filled", "Monitor", "linuxRecorderOptions", "linuxSetRecorderOption", "monitor",
+        `(o.fields.find(f=>f.key==="monitor")||{choices:[]}).choices`, true)
+        + selectRow("__medalLinuxMic", "microphone-filled", "Microphone", "linuxAudioOptions", "linuxSetAudioOption", "input", "o.inputs");
+    const newMenu = whole
+        .replace(new RegExp(`\\(0,${J}\\.jsx\\)\\(${Source},\\{category:\\w+,onOpenCaptureSource:\\w+\\}\\)`), x("__medalLinuxMonitor", "{}"))
+        .replace(`(0,${J}.jsx)(${Mic},{})`, x("__medalLinuxMic", "{}"));
+    // as Medal does for café guests: the box only says it's waiting, and there's no Add Game card
+    return components + code.replace(whole, newMenu).replace(waiting, "$1!0");
+}
+
+/**
+ * Recorder Settings gets a Monitor section after Recording Mode: a card per monitor showing what it shows (refreshed
+ * every few seconds while the page is open); clicking one records that monitor. It's Medal's MonitorDeviceName, as on
+ * the Screen Recording page it replaces, and the same as the top bar menu's Monitor.
+ */
+function recorderMonitorPage(code) {
+    const end = /\(0,(\w+)\.jsx\)\((\w+),\{\}\)\]\}\);export\{/;
+    const section = code.match(/\(0,\w+\.jsx\)\((\w+),\{header:\(0,\w+\.jsx\)\("div",\{id:\w+\.anchorId,children:\(0,\w+\.jsx\)\((\w+),\{children:/);
+    const react = code.match(/\(0,(\w+)\.useMemo\)/);
+    const J = code.match(end)?.[1];
+    if (!J || !section || !react) return code;
+    const [, Section, Header] = section, [, R] = react;
+    const card = `c=>(0,${J}.jsxs)("button",{type:"button",onClick:()=>change(c.value),`
+        + `className:"flex w-60 cursor-pointer flex-col gap-2 rounded-lg border-2 p-2 text-left "+(c.value===o.values.monitor?"border-success-500":"border-stroke-0/16 hover:border-stroke-0/32"),children:[`
+        + `shots[c.value]?(0,${J}.jsx)("img",{src:shots[c.value],alt:"",className:"aspect-video w-full rounded-md object-cover"}):(0,${J}.jsx)("div",{className:"aspect-video w-full rounded-md bg-neutral-0/8"}),`
+        + `(0,${J}.jsx)("span",{className:"text-sm",children:c.label})]},c.value)`;
+    const component = `var __medalLinuxMonitorSection=()=>{const[o,setO]=${R}.useState(null),[shots,setShots]=${R}.useState({});`
+        + `${R}.useEffect(()=>{MedalIPC.sendRecorderWSRequest("linuxRecorderOptions",{}).then(r=>r&&setO(r));`
+        + `const shoot=()=>MedalIPC.sendRecorderWSRequest("linuxMonitorPreviews",{}).then(r=>r&&setShots(r));shoot();const t=setInterval(shoot,5000);return()=>clearInterval(t)},[]);`
+        + `const monitor=o?.fields.find(f=>f.key==="monitor");if(!monitor)return null;`
+        + `const change=v=>{if(v===o.values.monitor)return;setO({...o,values:{...o.values,monitor:v}});MedalIPC.sendRecorderWSRequest("linuxSetRecorderOption",{key:"monitor",value:v}).then(r=>r&&setO(r))};`
+        + `return(0,${J}.jsx)(${Section},{header:(0,${J}.jsx)("div",{id:"linux-monitor",children:(0,${J}.jsx)(${Header},{children:"Monitor"})}),`
+        + `children:(0,${J}.jsxs)("div",{className:"flex flex-col gap-3",children:[(0,${J}.jsx)("span",{className:"text-sm text-foreground-300",children:"The monitor Medal records. On Linux it always records a whole monitor, also while you play."}),`
+        + `(0,${J}.jsx)("div",{className:"flex flex-wrap gap-3",children:monitor.choices.map(${card})})]})})};`;
+    return component + code.replace(end, `(0,$1.jsx)($2,{}),(0,$1.jsx)(__medalLinuxMonitorSection,{})]});export{`);
+}
+
 /** The Quality page with gpu-screen-recorder's options, which it gets from and saves to the recorder */
 function qualityPage(code) {
     // names in the minified page: React, the JSX runtime, Medal's select with its label and option components
@@ -416,10 +529,11 @@ function qualityPage(code) {
     const row = /children:\[\(0,(\w+)\.jsx\)\((\w+),\{\}\),\(0,\1\.jsx\)\(\w+,\{\}\),\(0,\1\.jsx\)\((\w+),\{\}\)\]\}\)\]\}\)/;
     if (!react || !select || !option || !row.test(code)) return code;
     const [, R, J] = react, [, Select, Label] = select, [, Option] = option;
+    // the monitor is on Recorder Settings (recorderMonitorPage)
     const component = `var __medalLinuxGsr=()=>{const[o,setO]=${R}.useState(null);${R}.useEffect(()=>{MedalIPC.sendRecorderWSRequest("linuxRecorderOptions",{}).then(r=>r&&setO(r))},[]);`
         + `if(!o)return null;const change=(k,v)=>{setO({...o,values:{...o.values,[k]:v}});MedalIPC.sendRecorderWSRequest("linuxSetRecorderOption",{key:k,value:v}).then(r=>r&&setO(r))};`
         + `return(0,${J}.jsxs)("div",{className:"flex flex-col gap-3",children:[(0,${J}.jsx)("div",{className:"text-sm font-medium",children:"gpu-screen-recorder"}),`
-        + `(0,${J}.jsx)("div",{className:"flex flex-wrap gap-4",children:o.fields.map(f=>(0,${J}.jsx)(${Select},{label:(0,${J}.jsx)(${Label},{children:f.label}),value:o.values[f.key],onChange:v=>change(f.key,v),className:"w-60",`
+        + `(0,${J}.jsx)("div",{className:"flex flex-wrap gap-4",children:o.fields.filter(f=>f.key!=="monitor").map(f=>(0,${J}.jsx)(${Select},{label:(0,${J}.jsx)(${Label},{children:f.label}),value:o.values[f.key],onChange:v=>change(f.key,v),className:"w-60",`
         + `children:f.choices.map(c=>(0,${J}.jsx)(${Option},{value:c.value,children:c.label},c.value))},f.key))})]})};`;
     return component + code.replace(row, `children:[(0,$1.jsx)($2,{}),(0,$1.jsx)($3,{})]}),(0,$1.jsx)(__medalLinuxGsr,{})]})`);
 }
@@ -511,6 +625,8 @@ function install() {
         const args = [...how.pre, ...gsrArgs(medal, options, { outputDir, ipcSocket: socket, monitors: screens, audio: devices })];
         if (gsr && gsrRunning === args.join("\0")) return;
         stopGsr();
+        // the one before still has the control socket: started now, the new one can't listen on it and quits
+        if (stopping) return void stopping.then(() => { if (!gsr && !stopping) startGsr(); });
         gsrRunning = args.join("\0");
         gsrTracks = audioTracks(audioOptions(options, devices)).length;
         ipcSocket = socket;
@@ -531,15 +647,25 @@ function install() {
             gsr = null;
             if (code === null && signal === null) return; // never started (the error above)
             warn(`gpu-screen-recorder stopped (${signal ?? code}); restarting in 5 s`);
+            recorderStopped();
             setTimeout(() => { if (!gsr && recording()) { gsrRunning = ""; startGsr(); } }, 5000);
         });
     }
 
+    /** Resolves when the recorder that was stopped last has exited */
+    let stopping = null;
     function stopGsr() {
         const child = gsr;
         gsr = null;
         gsrRunning = "";
-        child?.kill("SIGINT");
+        if (!child || child.exitCode !== null || child.signalCode !== null) return;
+        const exited = new Promise(resolve => {
+            const force = setTimeout(() => child.kill("SIGKILL"), 5000);
+            child.once("exit", () => { clearTimeout(force); resolve(); });
+        });
+        const done = exited.then(() => { if (stopping === done) stopping = null; });
+        stopping = done;
+        child.kill("SIGINT");
     }
 
     /** Asks gpu-screen-recorder to save the last `seconds`; resolves with the saved file */
@@ -604,6 +730,55 @@ function install() {
         n.show();
     }
 
+    /** Every process as otherRecorders wants it, from /proc */
+    function readProcs() {
+        const procs = [];
+        for (const name of fs.readdirSync("/proc")) {
+            if (!/^\d+$/.test(name)) continue;
+            try {
+                const stat = fs.readFileSync(`/proc/${name}/stat`, "utf8");
+                // "pid (comm) state ppid …"; comm can hold spaces and parentheses
+                const close = stat.lastIndexOf(")");
+                const comm = stat.slice(stat.indexOf("(") + 1, close);
+                const ppid = Number(stat.slice(close + 2).split(" ")[1]);
+                const argv0 = fs.readFileSync(`/proc/${name}/cmdline`, "utf8").split("\0")[0];
+                procs.push({ pid: Number(name), ppid, comm, argv0 });
+            } catch {} // gone already, or not ours to read
+        }
+        return procs;
+    }
+    const findOtherRecorders = () => { try { return otherRecorders(readProcs(), process.pid); } catch { return []; } };
+
+    /** A notice that something went wrong; shown even with Medal's notifications off, as it's about lost clips */
+    function problemNotice(title, body) {
+        if (!Notification.isSupported()) return;
+        const n = new Notification({ title, body, ...(fs.existsSync(icon) ? { icon } : {}) });
+        n.on("click", () => {
+            const win = BrowserWindow.getAllWindows().find(w => !w.isDestroyed() && w.getTitle() !== "" && !/overlay/i.test(w.getTitle())) ?? BrowserWindow.getAllWindows()[0];
+            win?.show();
+            win?.focus();
+        });
+        n.show();
+    }
+
+    /** The hotkey's sound already played, so say the clip wasn't saved, and why if another recorder is in the way */
+    function clipFailed(e) {
+        warn("clip failed:", e.message);
+        const others = findOtherRecorders();
+        if (others.length) warn("other recorders:", JSON.stringify(others));
+        problemNotice("Clip not saved", others.length ? otherRecordersText(others) : `Medal's recorder isn't working right now (${e.message}).`);
+    }
+
+    // Medal's recorder keeps getting restarted when something else holds what it needs; say so, once in a while
+    let lastStuckNotice = 0;
+    function recorderStopped() {
+        const others = findOtherRecorders();
+        if (!others.length || Date.now() - lastStuckNotice < 10 * 60 * 1000) return;
+        lastStuckNotice = Date.now();
+        warn("other recorders:", JSON.stringify(others));
+        problemNotice("Medal isn't recording", otherRecordersText(others));
+    }
+
     /** Titles a clip's audio tracks for Medal's editor (see TRACK_TITLES); a clip that can't be titled stays as it is */
     const titleTracks = file => new Promise(resolve => {
         const tmp = path.join(path.dirname(file), `.${path.basename(file, ".mp4")}.titled.mp4`);
@@ -647,7 +822,7 @@ function install() {
     function getPortal() {
         if (!wayland) return Promise.resolve(null);
         shortcutPortal ??= portal.globalShortcuts({
-            onActivated: id => portalClips.has(id) && clip(portalClips.get(id)).catch(e => warn("clip failed:", e.message)),
+            onActivated: id => portalClips.has(id) && clip(portalClips.get(id)).catch(clipFailed),
             log: warn,
         }).catch(e => {
             warn(`no GlobalShortcuts portal (${e.message}); using Electron's global shortcuts`);
@@ -691,7 +866,7 @@ function install() {
             const acc = accelerator(inputs);
             if (!acc) { warn(`can't use the hotkey "${inputs}" on Linux`); continue; }
             if (shortcuts.includes(acc)) continue;
-            const ok = globalShortcut.register(acc, () => clip(seconds).catch(e => warn("clip failed:", e.message)));
+            const ok = globalShortcut.register(acc, () => clip(seconds).catch(clipFailed));
             if (ok) shortcuts.push(acc);
             log(ok ? `clip hotkey ${acc} saves ${seconds} s` : `could not register the hotkey ${acc}; is another app using it?`);
         }
@@ -733,6 +908,29 @@ function install() {
         return true;
     }
 
+    // What each monitor shows right now, small, for the monitor pickers: gpu-screen-recorder takes a screenshot the
+    // way it records (no screen-sharing prompt). A few seconds old at most; one round at a time.
+    let previews = null, previewsAt = 0, previewing = null;
+    function monitorPreviews() {
+        if (previews && Date.now() - previewsAt < 3000) return Promise.resolve(previews);
+        return previewing ??= (async () => {
+            const how = gsrCommand();
+            await findMonitors();
+            const out = {};
+            if (how) await Promise.all(screens.map(m => new Promise(resolve => {
+                const file = path.join(how.socketDir, `medaltv-preview-${process.pid}-${m.name}.jpg`);
+                execFile(how.cmd, [...how.pre, "-w", m.name, "-c", "jpg", "-s", "480x270", "-q", "medium", "-o", file], { timeout: 5000 }, () => {
+                    try { out[m.name] = `data:image/jpeg;base64,${fs.readFileSync(file).toString("base64")}`; } catch {}
+                    fs.rmSync(file, { force: true });
+                    resolve();
+                });
+            })));
+            previews = out;
+            previewsAt = Date.now();
+            return out;
+        })().finally(() => { previewing = null; });
+    }
+
     async function findMonitors() {
         screens = monitors(await gsrQuery("--list-monitors"));
     }
@@ -756,14 +954,25 @@ function install() {
     const optionValues = () => gsrOptions(options, fields);
     async function recorderOptions() {
         await findMonitors();
-        return { fields, values: optionValues() };
+        if (!screens.length) return { fields, values: optionValues() };
+        return { fields: [monitorField(screens), ...fields], values: { monitor: captureTarget(medal.MonitorDeviceName, screens), ...optionValues() } };
     }
-    function setRecorderOption({ key, value } = {}) {
+    async function setRecorderOption({ key, value } = {}) {
+        if (key === "monitor") {
+            await findMonitors();
+            const update = ipcMain._invokeHandlers?.get("setting:updateBulk");
+            if (!update || !screens.some(m => m.name === value)) return null;
+            // Medal's own setting, so its settings and the recorder agree; Medal sends it back, which restarts the recorder
+            await update({}, { MonitorDeviceName: value });
+            medal.MonitorDeviceName = value;
+            startGsr();
+            return recorderOptions();
+        }
         const field = fields.find(f => f.key === key);
         if (!field || !field.choices.some(c => c.value === value)) return null;
         saveOptions({ ...options, ...gsrOptions(options, fields), [key]: value });
         startGsr();
-        return { fields, values: optionValues() };
+        return recorderOptions();
     }
 
     /**
@@ -874,6 +1083,7 @@ function install() {
             case "startHotkeyListening": return startCapture();
             case "stopHotkeyListening": return stopCapture();
             case "linuxRecorderOptions": return recorderOptions();
+            case "linuxMonitorPreviews": return monitorPreviews();
             case "activeDisplays": return findMonitors().then(() => activeDisplays(screens));
             case "linuxSetRecorderOption": return setRecorderOption(params);
             case "linuxAudioOptions": return audioSettings();
@@ -933,7 +1143,7 @@ function install() {
 }
 
 module.exports = {
-    HOOK, PATCHES, hideIds, exposeGameLookup, vdfValues, steamAppId, UI_PATCHES, GSR_FIELDS, patchRecorder, qualityPage, applySettings, hotkeys, clipLength, accelerator,
+    HOOK, PATCHES, hideIds, monitorField, recorderMonitorPage, statusMenu, otherRecorders, otherRecordersText, exposeGameLookup, vdfValues, steamAppId, UI_PATCHES, GSR_FIELDS, patchRecorder, qualityPage, applySettings, hotkeys, clipLength, accelerator,
     keyName, heldModifiers, gsrOptions, gsrArgs, audioDevices, audioOptions, audioTracks, titleTracksArgs, TRACK_TITLES, audioPage, monitors, activeDisplays, captureTarget, medalResolution, medalDefaults,
     medalCodecs, install,
 };
