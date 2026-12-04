@@ -25,6 +25,11 @@
 </p>
 
 <p align="center">
+  <a href="https://www.youtube.com/watch?v=wJdrtv_thsE"><img src="https://img.youtube.com/vi/wJdrtv_thsE/maxresdefault.jpg" alt="Watch: Medal on Linux, a one-minute video" width="70%"></a><br>
+  <sub>▶ <a href="https://www.youtube.com/watch?v=wJdrtv_thsE">Watch it in one minute</a></sub>
+</p>
+
+<p align="center">
   <img src="assets/overview.png" alt="Medal on Linux, with MedalMod's Overview page in its settings" width="100%">
 </p>
 
