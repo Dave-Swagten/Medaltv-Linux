@@ -95,16 +95,17 @@ git clone https://github.com/Dave-Swagten/medaltv-linux && cd medaltv-linux
 ./install.sh
 ```
 
-On Arch, CachyOS, EndeavourOS and Manjaro, install it from the [AUR](https://aur.archlinux.org/packages/medaltv-linux)
-instead, with your AUR helper:
+On Arch, CachyOS, EndeavourOS and Manjaro you can install it as a package instead (it's coming to the AUR):
 
 ```sh
-yay -S medaltv-linux    # or: paru -S medaltv-linux
+git clone https://github.com/Dave-Swagten/medaltv-linux && cd medaltv-linux/packaging/aur
+makepkg -si
 ```
 
-The package brings gpu-screen-recorder and everything else Medal needs. Medal itself is downloaded the first time
-you start it, and updated there from then on; medaltv-linux updates with your system. Coming from `./install.sh`?
-The first start moves your launcher and Automatic Startup over to the package's.
+The package brings gpu-screen-recorder and everything else Medal needs. Medal itself is downloaded the first time you
+start it, and updated there from then on. medaltv-linux itself doesn't update on its own as a package: run `git pull`
+and `makepkg -si` there again for a new release. Coming from `./install.sh`? The first start moves your launcher and
+Automatic Startup over to the package's.
 
 Without git: download the [latest release](https://github.com/Dave-Swagten/medaltv-linux/releases/latest)
 (Source code, tar.gz), extract it and run `./install.sh` in it. The folder can be deleted afterwards.
