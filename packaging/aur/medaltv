@@ -1,0 +1,11 @@
+#!/bin/bash
+# Starts Medal. The first time (and whenever Medal or MedalMod has a new release) it builds Medal for this user in
+# ~/.local/share/medaltv-linux, from Medal's own servers; that takes a minute.
+app=${XDG_DATA_HOME:-$HOME/.local/share}/medaltv-linux/app/medal
+if [ ! -x "$app" ] && command -v notify-send >/dev/null; then
+    notify-send -a Medal -i medal "Setting up Medal" "Downloading Medal for the first time; it starts in a minute." 2>/dev/null &
+fi
+/usr/share/medaltv-linux/install.sh --update || echo "medaltv: could not build or update Medal" >&2
+[ -x "$app" ] || { echo "medaltv: Medal isn't built; run /usr/share/medaltv-linux/install.sh to see why" >&2; exit 1; }
+# no Chromium sandbox, which needs a root-owned setuid chrome-sandbox in a folder of the user's
+exec "$app" --no-sandbox "$@"

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Medal
+Comment=Clip, edit and share game clips
+Exec=/usr/bin/medaltv %U
+Icon=medal
+Type=Application
+Categories=Game;AudioVideo;
+StartupWMClass=Medal

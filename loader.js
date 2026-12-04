@@ -70,7 +70,9 @@ if (process.platform === "linux") {
     app.setLoginItemSettings = ({ openAtLogin, args = [] } = {}) => {
         try {
             if (!openAtLogin) return fs.rmSync(entry, { force: true });
-            const menuEntry = path.join(data, "applications", "medal.desktop");
+            // the app menu's entry: the user's own (an install by hand), else a package's (/usr/share/applications)
+            const dirs = [data, ...(process.env.XDG_DATA_DIRS || "/usr/local/share:/usr/share").split(":").filter(Boolean)];
+            const menuEntry = dirs.map(d => path.join(d, "applications", "medal.desktop")).find(f => fs.existsSync(f)) ?? "";
             const exec = execOf(menuEntry) ?? process.execPath;
             let icon = "";
             try { icon = fs.readFileSync(menuEntry, "utf8").match(/^Icon=.*$/m)?.[0] ?? ""; } catch {}

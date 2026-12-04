@@ -10,6 +10,10 @@
 #                              launcher's copy also updates itself to medaltv-linux's latest release
 #   ./install.sh --no-medalmod install without MedalMod
 #   ./install.sh --uninstall   remove the app, launcher and menu entry (keeps your Medal data and clips)
+#
+# Installed by a package (the AUR's medaltv-linux), this script sits in /usr/share/medaltv-linux next to a PACKAGED
+# file: the package then provides the launcher (/usr/bin/medaltv) and menu entry and updates medaltv-linux itself, and
+# this script only builds Medal for each user, in ~/.local/share/medaltv-linux.
 set -euo pipefail
 
 FEED=https://cdn.medal.tv/production/electron
@@ -26,7 +30,12 @@ BIN=$HOME/.local/bin
 # GlobalShortcuts portal (Medal's clip hotkeys on Wayland) only answers when medal.desktop exists
 DESKTOP=${XDG_DATA_HOME:-$HOME/.local/share}/applications/medal.desktop
 OLD_DESKTOP=$(dirname "$DESKTOP")/medaltv.desktop
+# Medal's icon, for a package's menu entry (Icon=medal); Medal's own file, so it's taken from Medal's app per user
+ICON=${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/256x256/apps/medal.png
+AUTOSTART=${XDG_CONFIG_HOME:-$HOME/.config}/autostart/medal.desktop
 here=$(cd "$(dirname "$0")" && pwd)
+packaged=0
+[ -f "$here/PACKAGED" ] && packaged=1
 
 update=0 medalmod=1
 for arg in "$@"; do
@@ -35,8 +44,9 @@ for arg in "$@"; do
         --no-medalmod) medalmod=0 ;;
         --uninstall)
             # (and Medal's Automatic Startup entry, which would start a Medal that's gone)
-            rm -rf "$DATA" "$CACHE" "$BIN/medaltv" "$DESKTOP" "$OLD_DESKTOP" "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/medal.desktop"
+            rm -rf "$DATA" "$CACHE" "$BIN/medaltv" "$DESKTOP" "$OLD_DESKTOP" "$AUTOSTART" "$ICON"
             echo "Removed medaltv-linux. Your Medal data (~/.config/Medal) and clips are untouched."
+            [ "$packaged" = 0 ] || echo "Medal is rebuilt the next time you run medaltv; remove the medaltv-linux package to remove the rest."
             exit 0 ;;
         *) echo "Unknown option $arg (see the top of $0)" >&2; exit 2 ;;
     esac
@@ -152,7 +162,9 @@ fi
 
 # the Linux parts (this script, loader.js, recorder.js, portal.js) count too, so a new copy of this repo rebuilds
 linux_ver=$(cd "$here" && cat $FILES | sha256sum | cut -c1-12)
+# (and switching between an install by hand and a package rebuilds once, which moves the launcher over)
 want="$medal_ver medalmod=${mm_tag:-none} linux=$linux_ver"
+[ "$packaged" = 0 ] || want="$want packaged"
 if [ -x "$DATA/app/medal" ] && [ "$(cat "$DATA/installed" 2>/dev/null)" = "$want" ]; then
     log "Up to date: Medal $medal_ver, MedalMod ${mm_tag:-none}"
     exit 0
@@ -218,6 +230,25 @@ rm -rf "$DATA/app.old"
 mv "$new" "$DATA/app"
 rm -rf "$DATA/app.old"
 
+cp "$DATA/app/resources/_app.asar.unpacked/src/assets/icon/MedalApp.png" "$DATA/medal.png"
+
+if [ "$packaged" = 1 ]; then
+    # the package has the launcher and menu entry; a launcher, menu entry and installer copy from an install by hand
+    # before it would come first and keep updating from GitHub, so they go (Automatic Startup moves to the package's)
+    if grep -qs "$DATA/installer/install.sh" "$BIN/medaltv"; then rm -f "$BIN/medaltv"; fi
+    if grep -qs "^Exec=$BIN/medaltv" "$DESKTOP"; then rm -f "$DESKTOP"; fi
+    rm -f "$OLD_DESKTOP"
+    rm -rf "$DATA/installer"
+    if [ -f "$AUTOSTART" ]; then sed -i "s|^Exec=$BIN/medaltv|Exec=/usr/bin/medaltv|; s|^Icon=.*|Icon=medal|" "$AUTOSTART"; fi
+    mkdir -p "$(dirname "$ICON")"
+    cp "$DATA/medal.png" "$ICON"
+    [ "$medalmod" = 1 ] || touch "$DATA/no-medalmod"
+    echo "$want" > "$DATA/installed"
+    command -v ffprobe >/dev/null || echo "WARNING: install ffmpeg; Medal needs it to import, trim and render clips" >&2
+    log "Done."
+    exit 0
+fi
+
 # --- launcher, menu entry, and a copy of this installer for updates ---
 mkdir -p "$DATA/installer" "$BIN" "$(dirname "$DESKTOP")"
 if [ "$here" != "$DATA/installer" ]; then
@@ -225,7 +256,6 @@ if [ "$here" != "$DATA/installer" ]; then
     version_of "$here" > "$DATA/installer/VERSION"
 fi
 chmod +x "$DATA/installer/install.sh"
-cp "$DATA/app/resources/_app.asar.unpacked/src/assets/icon/MedalApp.png" "$DATA/medal.png"
 
 cat > "$BIN/medaltv" <<EOF
 #!/usr/bin/env bash

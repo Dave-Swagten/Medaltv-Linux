@@ -1,0 +1,36 @@
+# Maintainer: Dave-Swagten <https://github.com/Dave-Swagten>
+#
+# This package holds medaltv-linux's own scripts only. Medal itself is downloaded from Medal's servers and built per
+# user the first time `medaltv` runs (into ~/.local/share/medaltv-linux), and updated there whenever Medal releases.
+pkgname=medaltv-linux
+pkgver=0.4.0
+pkgrel=1
+pkgdesc="Runs the Medal desktop app (game clips) on Linux, recording with gpu-screen-recorder (unofficial)"
+arch=('x86_64')
+url="https://github.com/Dave-Swagten/medaltv-linux"
+license=('GPL-3.0-only')
+depends=('bash' 'curl' 'unzip' 'python>=3.14' 'ffmpeg' 'gpu-screen-recorder'
+         'gtk3' 'nss' 'alsa-lib' 'libcups' 'mesa' 'libdrm' 'libxkbcommon' 'at-spi2-core')
+optdepends=('sqlite: the sqlite3 tool that Medal ships on Windows'
+            'libnotify: a desktop notification while Medal is set up the first time')
+source=("$pkgname-$pkgver.tar.gz::https://github.com/Dave-Swagten/Medaltv-Linux/archive/refs/tags/v$pkgver.tar.gz"
+        'medaltv'
+        'medal.desktop')
+sha256sums=('SKIP'
+            'SKIP'
+            'SKIP')
+
+package() {
+    cd "$srcdir/Medaltv-Linux-$pkgver"
+    local share="$pkgdir/usr/share/medaltv-linux"
+    install -Dm755 install.sh "$share/install.sh"
+    install -Dm644 -t "$share" medalpkg.py loader.js recorder.js portal.js
+    echo "v$pkgver" > "$share/VERSION"
+    # tells install.sh the package provides the launcher and menu entry and updates medaltv-linux itself
+    touch "$share/PACKAGED"
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+    install -Dm755 "$srcdir/medaltv" "$pkgdir/usr/bin/medaltv"
+    # named medal.desktop: Medal runs as app id "medal", and the desktop's GlobalShortcuts portal (clip hotkeys on
+    # Wayland) only answers an app that has a .desktop file of that name
+    install -Dm644 "$srcdir/medal.desktop" "$pkgdir/usr/share/applications/medal.desktop"
+}

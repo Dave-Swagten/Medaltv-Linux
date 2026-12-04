@@ -95,6 +95,17 @@ git clone https://github.com/Dave-Swagten/medaltv-linux && cd medaltv-linux
 ./install.sh
 ```
 
+On Arch, CachyOS, EndeavourOS and Manjaro, install it from the [AUR](https://aur.archlinux.org/packages/medaltv-linux)
+instead, with your AUR helper:
+
+```sh
+yay -S medaltv-linux    # or: paru -S medaltv-linux
+```
+
+The package brings gpu-screen-recorder and everything else Medal needs. Medal itself is downloaded the first time
+you start it, and updated there from then on; medaltv-linux updates with your system. Coming from `./install.sh`?
+The first start moves your launcher and Automatic Startup over to the package's.
+
 Without git: download the [latest release](https://github.com/Dave-Swagten/medaltv-linux/releases/latest)
 (Source code, tar.gz), extract it and run `./install.sh` in it. The folder can be deleted afterwards.
 
@@ -225,7 +236,17 @@ node --test tests/   # MEDAL_ASAR=<folder with _app.asar extracted> also checks 
 
 Questions and help: **[MedalMod Discord](https://discord.gg/mXCenfP9kk)**. Bugs: [GitHub issues](https://github.com/Dave-Swagten/medaltv-linux/issues).
 
-## License
+## ⚖️ Legal
+
+- medaltv-linux is an independent, unofficial project. It is not affiliated with, made, endorsed or supported by
+  Medal B.V.
+- Medal and Medal.tv are trademarks of Medal B.V. The name is used only to say which app this project works with.
+  medaltv-linux's logo and artwork are its own, not Medal's.
+- This repo and its releases contain none of Medal's code, files, artwork or other assets. `install.sh` downloads
+  Medal's official release from Medal's own servers onto your PC, the same files Medal's Windows installer gets.
+- Using it needs your own Medal account and follows Medal's terms for that account; see the warning above.
+- **From Medal?** If something here concerns you, please [open an issue](https://github.com/Dave-Swagten/medaltv-linux/issues)
+  or reach out on [Discord](https://discord.gg/mXCenfP9kk), and it will be looked at and answered.
 
 [GPL-3.0](LICENSE), like MedalMod. Medal itself is Medal B.V.'s and is not covered by this license.
 
