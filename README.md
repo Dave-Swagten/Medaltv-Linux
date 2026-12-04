@@ -105,12 +105,16 @@ MedalMod comes from MedalMod's latest GitHub release, which is built from its `m
 
 ## 🔄 Updates
 
-`medaltv` checks Medal's feed and MedalMod's releases every time it starts, and rebuilds when
-either has a new version. Medal's own updater is turned off. Run `./install.sh` any time to check by hand.
+`medaltv` checks for new releases of Medal, MedalMod and medaltv-linux itself every time it starts, and rebuilds
+when one of them has a new version. Medal's own updater is turned off. Run `./install.sh` any time to check by hand.
 
-medaltv-linux itself doesn't update on its own: `git pull && ./install.sh` in your clone, or run `./install.sh` from a
-newer [release](https://github.com/Dave-Swagten/medaltv-linux/releases). Watch the repo's releases on GitHub (Watch ›
-Custom › Releases) to hear about new ones.
+medaltv-linux follows this repo's [releases](https://github.com/Dave-Swagten/medaltv-linux/releases), not its `main`
+branch: when there's a newer release than the one you installed, the launcher downloads it, replaces its copy of the
+installer (in `~/.local/share/medaltv-linux/installer`) and rebuilds Medal with it. Your clone or download folder is
+left alone. To stay on your version, create `~/.local/share/medaltv-linux/no-self-update`.
+
+Installed before v0.2.0? Update once by hand (`git pull && ./install.sh` in your clone, or `./install.sh` from the
+latest release); from then on it updates itself.
 
 ## 🎬 Recording clips
 

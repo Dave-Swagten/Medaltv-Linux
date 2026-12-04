@@ -6,13 +6,17 @@
 # parts for Linux ones and, if available, adds MedalMod. Nothing of Medal's is stored in this repo.
 #
 #   ./install.sh               install, or update when Medal or MedalMod has a new release
-#   ./install.sh --update      what the launcher runs on every start: same, but quiet when up to date
+#   ./install.sh --update      what the launcher runs on every start: same, but quiet when up to date; the
+#                              launcher's copy also updates itself to medaltv-linux's latest release
 #   ./install.sh --no-medalmod install without MedalMod
 #   ./install.sh --uninstall   remove the app, launcher and menu entry (keeps your Medal data and clips)
 set -euo pipefail
 
 FEED=https://cdn.medal.tv/production/electron
 MEDALMOD_REPO=${MEDALMOD_REPO:-Dave-Swagten/MedalMod}
+REPO=${MEDALTV_REPO:-Dave-Swagten/Medaltv-Linux}
+# the Linux parts, which the launcher's copy of this installer keeps (and updates)
+FILES="install.sh medalpkg.py loader.js recorder.js portal.js"
 MEDALMOD_ASSET=medalmod-dist.zip
 
 DATA=${XDG_DATA_HOME:-$HOME/.local/share}/medaltv-linux
@@ -46,17 +50,64 @@ need unzip unzip
 need python3 python3
 need sha256sum coreutils
 
-# shortcut: one Medal running at a time; an update would swap its files while it runs
-if pgrep -f "$DATA/app/medal" >/dev/null; then
-    log "Medal is running; close it to update."
-    exit 0
-fi
+# --- medaltv-linux itself ---
+# Its version: VERSION (written below), or else git's (a clone), or else a GitHub source download's folder name
+# (Medaltv-Linux-0.2.0); empty if none of those
+version_of() {
+    if [ -f "$1/VERSION" ]; then cat "$1/VERSION"
+    elif [ -e "$1/.git" ] && git -C "$1" describe --tags --dirty 2>/dev/null; then :
+    else basename "$1" | sed -nE 's/^.*-([0-9]+\.[0-9]+\.[0-9]+)$/v\1/p'
+    fi
+}
+# Whether release $1 (v1.2.3) is newer than version $2: a release, or git's v1.2.3-4-gabc (newer than v1.2.3)
+newer_release() {
+    local base
+    base=$(sed -nE 's/^(v?[0-9]+\.[0-9]+\.[0-9]+).*$/\1/p' <<<"$2")
+    [ -n "$base" ] || return 0
+    [ "${1#v}" != "${base#v}" ] && [ "$(printf '%s\n%s\n' "${base#v}" "${1#v}" | sort -V | tail -1)" = "${1#v}" ]
+}
+# The launcher's copy follows this repo's releases: when there's a newer one, it replaces itself with it and starts
+# again (which then rebuilds Medal, as the Linux parts changed). A copy run from a clone is left to git.
+self_update() {
+    local latest tgz src new
+    latest=$(curl -fsSL --max-time 15 "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null \
+        | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])' 2>/dev/null) || return 0
+    [[ $latest =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 0
+    newer_release "$latest" "$(version_of "$here")" || return 0
+    echo "Updating medaltv-linux to $latest"
+    mkdir -p "$CACHE"
+    tgz=$CACHE/medaltv-linux-$latest.tar.gz src=$CACHE/medaltv-linux-src new=$DATA/installer.new
+    download "https://github.com/$REPO/archive/refs/tags/$latest.tar.gz" "$tgz" || return 0
+    rm -rf "$src" "$new"
+    mkdir -p "$src" "$new"
+    tar -xzf "$tgz" -C "$src" --strip-components=1 || { rm -rf "$src" "$new" "$tgz"; echo "medaltv-linux $latest's download is broken" >&2; return 0; }
+    for f in $FILES; do
+        [ -f "$src/$f" ] || { rm -rf "$src" "$new"; echo "medaltv-linux $latest has no $f" >&2; return 0; }
+        cp "$src/$f" "$new/"
+    done
+    echo "$latest" > "$new/VERSION"
+    chmod +x "$new/install.sh"
+    rm -rf "$src" "$DATA/installer.old"
+    mv "$DATA/installer" "$DATA/installer.old"
+    mv "$new" "$DATA/installer"
+    rm -rf "$DATA/installer.old"
+    for old in "$CACHE"/medaltv-linux-*.tar.gz; do [ "$old" = "$tgz" ] || rm -f "$old"; done
+    exec "$DATA/installer/install.sh" "$@"
+}
 
 download() { # url dest: kept in the cache; an interrupted download stays .part and is never used
     [ -f "$2" ] && return
     curl -fL --progress-bar -o "$2.part" "$1"
     mv "$2.part" "$2"
 }
+
+if [ "$here" = "$DATA/installer" ] && [ ! -f "$DATA/no-self-update" ]; then self_update "$@"; fi
+
+# shortcut: one Medal running at a time; an update would swap its files while it runs
+if pgrep -f "$DATA/app/medal" >/dev/null; then
+    log "Medal is running; close it to update."
+    exit 0
+fi
 
 # --- gpu-screen-recorder, which Medal's recorder runs on Linux (recorder.js) ---
 GSR_FLATPAK=com.dec05eba.gpu_screen_recorder
@@ -100,7 +151,7 @@ if [ "$medalmod" = 1 ]; then
 fi
 
 # the Linux parts (this script, loader.js, recorder.js, portal.js) count too, so a new copy of this repo rebuilds
-linux_ver=$(cat "$here/install.sh" "$here/loader.js" "$here/recorder.js" "$here/portal.js" | sha256sum | cut -c1-12)
+linux_ver=$(cd "$here" && cat $FILES | sha256sum | cut -c1-12)
 want="$medal_ver medalmod=${mm_tag:-none} linux=$linux_ver"
 if [ -x "$DATA/app/medal" ] && [ "$(cat "$DATA/installed" 2>/dev/null)" = "$want" ]; then
     log "Up to date: Medal $medal_ver, MedalMod ${mm_tag:-none}"
@@ -169,13 +220,16 @@ rm -rf "$DATA/app.old"
 
 # --- launcher, menu entry, and a copy of this installer for updates ---
 mkdir -p "$DATA/installer" "$BIN" "$(dirname "$DESKTOP")"
-if [ "$here" != "$DATA/installer" ]; then cp "$here/install.sh" "$here/medalpkg.py" "$here/loader.js" "$here/recorder.js" "$here/portal.js" "$DATA/installer/"; fi
+if [ "$here" != "$DATA/installer" ]; then
+    (cd "$here" && cp $FILES "$DATA/installer/")
+    version_of "$here" > "$DATA/installer/VERSION"
+fi
 chmod +x "$DATA/installer/install.sh"
 cp "$DATA/app/resources/_app.asar.unpacked/src/assets/icon/MedalApp.png" "$DATA/medal.png"
 
 cat > "$BIN/medaltv" <<EOF
 #!/usr/bin/env bash
-# Starts Medal; checks for a new Medal or MedalMod release first
+# Starts Medal; checks for a new release of Medal, MedalMod or medaltv-linux first
 "$DATA/installer/install.sh" --update || echo "medaltv: update failed, starting the installed version" >&2
 # shortcut: no Chromium sandbox, which needs a root-owned setuid chrome-sandbox; fine for a trusted app,
 # set it up by hand (chown root + chmod 4755 on $DATA/app/chrome-sandbox) to drop the flag
