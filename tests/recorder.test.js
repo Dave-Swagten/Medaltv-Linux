@@ -49,12 +49,13 @@ test("the patches match Medal's code", { skip: !asar || !existsSync(asar) }, () 
     assert.ok(r.qualityPage(read("chunks/renderer-Quality.js")).includes("(__medalLinuxGsr,{})"));
     const rs = r.UI_PATCHES["chunks/renderer-RecorderSettings.js"];
     const recorderPage = rs.reduce((code, [, find, replace]) => typeof find === "function" ? find(code) : code.replace(find, replace), read("chunks/renderer-RecorderSettings.js"));
-    assert.match(recorderPage, /\(0,\w+\.jsx\)\(\w+,\{\}\),\(0,\w+\.jsx\)\(__medalLinuxMonitorSection,\{\}\)\]\}\);export\{/);
+    assert.match(recorderPage, /\(0,\w+\.jsx\)\(\w+,\{\}\),\(0,\w+\.jsx\)\(__medalLinuxMonitorSection,\{\}\),\(0,\w+\.jsx\)\(__medalLinuxGamesSection,\{\}\)\]\}\);export\{/);
     assert.ok(r.audioPage(read("chunks/renderer-Audio.js")).includes("(__medalLinuxAudio,{})"));
     const menu = r.statusMenu(read("renderer.min.js"));
     for (const part of ["(__medalLinuxMonitor,{})", "(__medalLinuxMic,{})"]) assert.ok(menu.includes(part), part);
     assert.match(menu, /RecordingEnabled\),\w+=!0/);
-    assert.ok(r.exposeGameLookup(main).endsWith(";globalThis.__medalLinuxGameId=Nme;") || /__medalLinuxGameId=\w+;$/.test(r.exposeGameLookup(main)));
+    for (const g of r.KNOWN_GAMES) assert.ok(main.includes(`${g.game.toUpperCase()}:"${g.categoryId}"`), `Medal's id for ${g.game}`);
+    assert.match(r.exposeGameLookup(main), /;globalThis\.__medalLinuxGameId=\w+;globalThis\.__medalLinuxGameInfo=id=>\w+\.get\(id\)\?\?null;globalThis\.__medalLinuxSubgame=u=>\w+\.get\(`\/roblox\/universes\/\$\{u\}\/subgame`,(\w+)\.userId\?\{userId:\1\.userId\}:null\);$/);
 });
 
 test("Steam games: app ids and names", () => {
@@ -225,4 +226,84 @@ test("monitorField lists the monitors with their sizes", () => {
 
 test("statusMenu leaves code it doesn't recognise alone", () => {
     assert.equal(r.statusMenu("const a=1;"), "const a=1;");
+});
+
+test("programs: names, Flatpak apps and words to search Medal's games with", () => {
+    assert.equal(r.programName("Z:\\Games\\Fortnite\\FortniteGame\\Binaries\\Win64\\FortniteClient-Win64-Shipping.exe", "FortniteClient-"), "FortniteClient-Win64-Shipping");
+    assert.equal(r.programName("/app/bin/sober", "sober"), "sober");
+    assert.equal(r.programName("/proc/self/exe", "sober"), "sober");
+    assert.equal(r.programName("", "kworker/0:1"), "kworker/0:1");
+    assert.equal(r.programName("./Terraria.bin.x86_64", "Terraria"), "Terraria.bin");
+    assert.equal(r.flatpakApp("0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-flatpak-org.vinegarhq.Sober-123456.scope\n"), "org.vinegarhq.Sober");
+    assert.equal(r.flatpakApp("0::/user.slice/user-1000.slice/session-2.scope\n"), null);
+    assert.equal(r.programWords("FortniteClient-Win64-Shipping"), "Fortnite Client");
+    assert.equal(r.programWords("RobloxPlayerBeta"), "Roblox Player Beta");
+    assert.equal(r.programWords("hl2_linux"), "hl2 linux");
+});
+
+test("programGames finds your programs first, then Roblox through Sober and Fortnite", () => {
+    const procs = [
+        { name: "bwrap", flatpak: "org.vinegarhq.Sober" },
+        { name: "xdg-dbus-proxy", flatpak: "org.vinegarhq.Sober" },
+        { name: "sober", flatpak: "org.vinegarhq.Sober" },
+        { name: "FortniteClient-Win64-Shipping", flatpak: null },
+        { name: "MyGame", flatpak: null },
+    ];
+    const rules = [{ program: "mygame", categoryId: "abc", categoryName: "My Game" }];
+    assert.deepEqual(r.programGames(procs, rules).map(g => [g.key, g.name, g.categoryId ?? null]), [
+        ["program:mygame", "My Game", "abc"],
+        ["known:roblox", "Roblox", "1e2Ad6EOaE"],
+        ["known:fortnite", "Fortnite", "10cJzcPADb"],
+    ]);
+    assert.deepEqual(r.programGames([{ name: "sober", flatpak: null }]), []);
+    assert.equal(r.programGames(procs).find(g => g.known === "roblox").processName, "sober");
+    assert.deepEqual(r.programGames([]), []);
+});
+
+test("pickablePrograms lists programs with a window, once, without the desktop's or Medal's", () => {
+    const procs = [
+        { pid: 1, name: "plasmashell", gui: true },
+        { pid: 2, name: "MyGame", gui: true },
+        { pid: 3, name: "MyGame", gui: true },
+        { pid: 4, name: "brave", gui: true, helper: true },
+        { pid: 5, name: "sober", flatpak: "org.vinegarhq.Sober", gui: true },
+        { pid: 6, name: "daemon", gui: false },
+        { pid: 7, name: "medal", gui: true },
+        { pid: 8, name: "Medal-child", gui: true },
+        { pid: 9, name: "journalctl", gui: true, tty: true },
+        { pid: 10, name: "steamwebhelper", gui: true },
+        { pid: 11, name: "srt-logger", gui: true },
+    ];
+    assert.deepEqual(r.pickablePrograms(procs, 8), [
+        { name: "MyGame", label: "MyGame", words: "My Game" },
+        { name: "sober", label: "sober (org.vinegarhq.Sober)", words: "sober" },
+    ]);
+});
+
+test("robloxPlace reads the experience from Sober's log, and leaving it", () => {
+    const join = 'info: Roblox: 2026-06-14T13:30:34.885Z,2.885748,1768f6c0,6 [FLog::Output] ! Joining game \'7e57\' place 606849621 at 10.32.39.227\n'
+        + "info: Roblox: 2026-06-14T13:30:34.885Z,2.885953,1768f6c0,6 [FLog::GameJoinLoadTime] Report game_join_loadtime: sid:913, clienttime:1, join_time:0.7, referral_page:, placeid:606849621, userid:4176, universeid:245662005, \n";
+    assert.deepEqual(r.robloxPlace(join), { placeId: "606849621", universeId: "245662005" });
+    assert.deepEqual(r.robloxPlace(join.split("\n")[0]), { placeId: "606849621", universeId: null });
+    assert.deepEqual(r.robloxPlace('info: app_interface$json: {"place_id":"119789365111500","type":"game_loaded"}'), { placeId: "119789365111500", universeId: null });
+    assert.equal(r.robloxPlace('info: app_interface$json: {"place_id":"0","type":"game_loaded"}'), null);
+    // a disconnect right after joining is the old server's (teleporting); a later one is leaving
+    assert.deepEqual(r.robloxPlace(join + "info: Roblox: 2026-06-14T13:30:35.100Z,3.1,59cfb6c0,7 [FLog::Network] Client:Disconnect\n"), { placeId: "606849621", universeId: "245662005" });
+    assert.equal(r.robloxPlace(join + "info: Roblox: 2026-06-14T13:45:00.000Z,900,59cfb6c0,7 [FLog::Network] Client:Disconnect\n"), null);
+    assert.equal(r.robloxPlace(""), null);
+});
+
+test("recorderGamesPage adds Game detection to Recorder Settings, or leaves code it doesn't recognise alone", () => {
+    assert.equal(r.recorderGamesPage("const a=1;"), "const a=1;");
+});
+
+test("robloxSubgame asks Medal for its subgame the way its Discord status does, or adds nothing", () => {
+    const code = "x=async(e,t)=>{const r=j.userId?{userId:j.userId}:null,[n]=await y(),A=a?.subgameId?await tc.get(`/roblox/universes/${a.subgameId}/subgame`,r).catch(()=>{}):void 0}";
+    assert.equal(r.robloxSubgame(code), "globalThis.__medalLinuxSubgame=u=>tc.get(`/roblox/universes/${u}/subgame`,j.userId?{userId:j.userId}:null);");
+    assert.equal(r.robloxSubgame("tc.get(`/roblox/universes/${a}/subgame`)"), "");
+});
+
+test("exposeGameLookup also exposes the game Medal found", () => {
+    const main = "async function Nme(e){const t=1;x(`/categories/search?${c}`);return A?.categoryId&&tC.set(A.categoryId,A),A}";
+    assert.ok(r.exposeGameLookup(main).endsWith(";globalThis.__medalLinuxGameId=Nme;globalThis.__medalLinuxGameInfo=id=>tC.get(id)??null;"));
 });

@@ -48,7 +48,7 @@
     <td width="33%" valign="top">
       <img src="assets/icons/gamepad.svg" width="40" alt=""><br>
       <b>Knows your game</b><br>
-      <sub>Steam games, native or through Proton, show up in Medal and their clips are filed under them.</sub>
+      <sub>Steam games, Roblox (Sober) and Fortnite show up in Medal and their clips are filed under them. Add any other game from a list of running programs.</sub>
     </td>
   </tr>
   <tr>
@@ -80,9 +80,9 @@
 | Works | Not yet |
 | --- | --- |
 | Signing in, your library, editing and uploading | Medal's in-game overlay (a desktop notification says a clip was saved instead) |
-| The tray, autostart and Medal's window buttons | Detecting games not from Steam (their clips go under Screen Recording) |
-| Clip hotkeys, quality settings and the clip sound | Long recordings, bookmarks and screenshots |
-| The Steam game you're playing | Mouse-button hotkeys |
+| The tray, autostart and Medal's window buttons | Long recordings, bookmarks and screenshots |
+| Clip hotkeys, quality settings and the clip sound | Mouse-button hotkeys |
+| The game you're playing: Steam, Roblox with its experience, Fortnite, or any you add | |
 
 Medal's app is Electron. `install.sh` runs Medal's app code on Linux Electron of the same version and swaps the few
 Windows-only parts for Linux ones. Everything of Medal's is downloaded from Medal, on your machine.
@@ -136,6 +136,12 @@ While a Steam game runs (native or through Proton), Medal shows it as the game y
 under it. The game is found by the `SteamAppId` its processes carry, named from your Steam library, and matched to
 Medal's games the way Medal matches imported clips.
 
+Roblox through [Sober](https://sober.vinegarhq.org) and Fortnite are found too. For Roblox, the experience you're in
+is read from Sober's log and your clips are tagged with it, as on Windows, so Roblox quests that want a clip of an
+experience count them. Any other game: Recorder Settings › Game detection › **Add a running program**, pick it from the
+list and type the game as Medal names it; it's matched with Medal's own game search. A program Medal has no game for
+records under Screen Recording.
+
 The first time, the recorder sets Medal up with gpu-screen-recorder's own defaults: your first monitor at its own
 resolution, 60 fps, a constant 40 Mbps, H264 and Opus (Medal's are 720p and 10 Mbps), and Uploads to **Never**, so
 clips stay on your PC until you upload them. Change any of it in Medal afterwards.
@@ -166,7 +172,7 @@ clips stay on your PC until you upload them. Change any of it in Medal afterward
   Windows recorder, so `install.sh` takes just that sound from it, from Medal's servers.
 - **Windows OS Settings**: Automatic Startup adds Medal to your desktop's autostart (`~/.config/autostart`);
   Automatically Focus Medal and Quit on Close work as on Windows.
-- **Uploads**: "When my game closes" uploads a clip right away when no game was detected (any game not from Steam).
+- **Uploads**: "When my game closes" uploads a clip right away when no game was detected.
 
 What the Linux recorder can't do is hidden, so it doesn't look like it works: the Video Overlays, Auto Clipping,
 Custom Game Settings and Overlay pages; long recording, bookmark and screenshot hotkeys, Voice Clipping, and the Long

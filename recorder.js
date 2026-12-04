@@ -45,16 +45,30 @@ function patchRecorder(code) {
     return failed.length ? { code, failed } : { code: exposeGameLookup(out), failed };
 }
 
-const GAME_LOOKUP = "__medalLinuxGameId";
+const GAME_LOOKUP = "__medalLinuxGameId", GAME_INFO = "__medalLinuxGameInfo", SUBGAME = "__medalLinuxSubgame";
 /**
- * Medal finds the game of an imported clip from its name (searching Medal's games); this makes that function
- * globalThis.__medalLinuxGameId(name) → game id or null, for naming a running game. Without it, games aren't detected.
+ * Medal finds the game of an imported clip from its name (searching Medal's games for that name, or else the longest
+ * game name in it); this makes that function globalThis.__medalLinuxGameId(name) → game id or null, for naming a
+ * running game, and globalThis.__medalLinuxGameInfo(id) the game it found (categoryName). Without the first, games
+ * aren't detected.
  */
 function exposeGameLookup(code) {
     const at = code.indexOf("`/categories/search?${");
     const start = code.lastIndexOf("async function ", at);
     const name = start >= 0 && at - start < 1500 && code.slice(start).match(/^async function (\w+)\(\w+\)\{/)?.[1];
-    return name ? `${code}\n;globalThis.${GAME_LOOKUP}=${name};` : code;
+    if (!name) return code;
+    const cache = code.slice(start, at + 1500).match(/(\w+)\?\.categoryId&&(\w+)\.set\(\1\.categoryId,\1\)/)?.[2];
+    return `${code}\n;globalThis.${GAME_LOOKUP}=${name};` + (cache ? `globalThis.${GAME_INFO}=id=>${cache}.get(id)??null;` : "") + robloxSubgame(code);
+}
+
+/**
+ * Medal's server tags a clip with a Roblox experience by Medal's own id for it (its "subgame"), which Medal's Discord
+ * status looks up from the universe id; this makes that lookup globalThis.__medalLinuxSubgame(universeId) → Medal's
+ * subgame, or "" when the code has changed.
+ */
+function robloxSubgame(code) {
+    const m = code.match(/const (\w+)=(\w+)\.userId\?\{userId:\2\.userId\}:null,[^;]{0,600}?(\w+)\.get\(`\/roblox\/universes\/\$\{[\w.?]+\}\/subgame`,\1\)/);
+    return m ? `globalThis.${SUBGAME}=u=>${m[3]}.get(\`/roblox/universes/\${u}/subgame\`,${m[2]}.userId?{userId:${m[2]}.userId}:null);` : "";
 }
 
 // --- running games: Steam's (native or Proton), which carry their app id in SteamAppId ---
@@ -71,6 +85,108 @@ function vdfValues(text, key) {
 function steamAppId(environ) {
     const m = String(environ).match(/(?:^|\0)Steam(?:App|Game)Id=(\d+)(?:\0|$)/);
     return m && m[1] !== "0" ? m[1] : null;
+}
+
+// --- running games that aren't Steam's, found by their program ---
+
+const SOBER = "org.vinegarhq.Sober";
+/**
+ * Games found by their program whichever launcher starts them, with Medal's ids for them (its constants, so they work
+ * without a lookup). Roblox runs through Sober (a Flatpak), Fortnite through Proton from the Epic Games Launcher,
+ * Heroic or Lutris.
+ */
+const KNOWN_GAMES = [
+    { id: "roblox", game: "Roblox", categoryId: "1e2Ad6EOaE", test: p => p.flatpak === SOBER && /^sober$/i.test(p.name) },
+    { id: "fortnite", game: "Fortnite", categoryId: "10cJzcPADb", test: p => /^FortniteClient-.+-Shipping$/i.test(p.name) },
+];
+
+/**
+ * A process's program: the file name of its argv[0] (Windows paths too) without .exe and the like, else its comm
+ * (also for /proc/self/exe, which sandboxed programs like Sober run as)
+ */
+function programName(argv0, comm) {
+    const base = /^\/proc\/self\/exe$/.test(argv0) ? "" : String(argv0 || "").split(/[\\/]/).pop().replace(/\.(exe|x86_64|x86|bin|sh|AppImage)$/i, "").trim();
+    return base || String(comm || "").trim();
+}
+
+/** The Flatpak app a process belongs to, from /proc/<pid>/cgroup (app-flatpak-<id>-<n>.scope), or null */
+function flatpakApp(cgroup) {
+    return String(cgroup).match(/app-flatpak-([A-Za-z0-9_.-]+?)-\d+\.scope/)?.[1] ?? null;
+}
+
+/** A program's name in words, to search Medal's games with: FortniteClient-Win64-Shipping → Fortnite Client */
+function programWords(name) {
+    return String(name).replace(/[-_ ](Win(32|64)|Linux|Mac)[-_ ](Shipping|Test|Development)$/i, "")
+        .replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/[-_.]+/g, " ").replace(/\s+/g, " ").trim();
+}
+
+/**
+ * The running games among processes ({ name, flatpak }) by their program: the user's own (rules: { program,
+ * categoryId, categoryName }, matched by program name; a Flatpak launcher's games share its Flatpak id) first, then
+ * KNOWN_GAMES. Each once, in that order.
+ */
+function programGames(procs, rules = []) {
+    const out = new Map();
+    const is = (p, program) => p.name.toLowerCase() === program.toLowerCase();
+    for (const rule of rules) {
+        const p = procs.find(p => is(p, rule.program));
+        if (p && !out.has(`program:${rule.program}`)) out.set(`program:${rule.program}`, { key: `program:${rule.program}`, name: rule.categoryName,
+            categoryId: rule.categoryId, categoryName: rule.categoryName, processName: p.name });
+    }
+    for (const known of KNOWN_GAMES) {
+        const p = procs.find(known.test);
+        if (p && !out.has(`known:${known.id}`)) out.set(`known:${known.id}`, { key: `known:${known.id}`, name: known.game,
+            categoryId: known.categoryId, categoryName: known.game, processName: p.name, known: known.id });
+    }
+    return [...out.values()];
+}
+
+// programs that are part of the desktop, helpers of other programs, or game launchers rather than games
+const DESKTOP_PROGRAMS = new RegExp("^(" + [
+    "plasmashell", "kwin.*", "Xwayland", "ksmserver", "kded\\d*", "kactivitymanagerd", "kglobalacceld", "kscreen.*", "krunner", "kwalletd\\d*",
+    "ksecretd", "kio.*", "kaccess", "kalendarac", "kdeconnectd", "baloo.*", "DiscoverNotifier", "org_kde_.*", "xembedsniproxy", "gmenudbusmenuproxy",
+    "polkit.*", "xdg-.*", ".*portal.*", "pipewire.*", "wireplumber", "dbus.*", "dconf.*", "systemd.*", "at-spi.*", "obexd", "xsettingsd",
+    "gnome-shell", "mutter.*", "gsd-.*", "ibus.*", "fcitx.*", ".*-service", ".*-helper", ".*-host", ".*-sandbox", "WebKit.*", "chrome_crashpad_handler",
+    "gpu-screen-recorder.*", "gsr-.*", "medal", "electron", "bwrap", "flatpak.*", "srt-.*", "pv-.*", ".*-srt-.*", "reaper", "wineserver",
+    "steam", "steamwebhelper", "EpicGamesLauncher", "heroic", "lutris", "bottles", "sh", "bash", "zsh", "fish", "sleep", "cat",
+].join("|") + ")$", "i");
+
+/**
+ * Programs to offer in the picker: ones with a window (they have the display in their environment), not started from a
+ * terminal, not a helper process of another (Chromium's --type=) and not part of the desktop, a launcher or Medal.
+ * Each name once, by name.
+ */
+function pickablePrograms(procs, medalPid) {
+    const seen = new Map();
+    for (const p of procs) {
+        if (!p.gui || p.helper || p.tty || !p.name || p.pid === medalPid || DESKTOP_PROGRAMS.test(p.name)) continue;
+        if (!seen.has(p.name.toLowerCase()))
+            seen.set(p.name.toLowerCase(), { name: p.name, label: p.flatpak ? `${p.name} (${p.flatpak})` : p.name, words: programWords(p.name) });
+    }
+    return [...seen.values()].sort((a, b) => a.label.localeCompare(b.label));
+}
+
+/**
+ * The Roblox experience being played, from a Roblox client log (Sober's): the last one joined ({ placeId,
+ * universeId }; the universe may be missing), or null after leaving. A disconnect right after a join is the old
+ * server's, when teleporting between places.
+ */
+function robloxPlace(log) {
+    let place = null, joinedAt = 0;
+    const time = line => Date.parse(line.match(/(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z)/)?.[1] ?? "") || 0;
+    const join = (line, placeId, universeId) => {
+        if (placeId === "0") return;
+        place = { placeId, universeId: universeId ?? (place?.placeId === placeId ? place.universeId : null) };
+        joinedAt = time(line);
+    };
+    for (const line of String(log).split("\n")) {
+        let m;
+        if ((m = line.match(/! Joining game '[^']*' place (\d+)/))) join(line, m[1]);
+        else if ((m = line.match(/game_join_loadtime:.*?placeid:(\d+)/))) join(line, m[1], line.match(/universeid:(\d+)/)?.[1]);
+        else if ((m = line.match(/"place_id":"(\d+)","type":"game_loaded"/))) join(line, m[1]);
+        else if (/\[FLog::Network\] Client:Disconnect/.test(line) && place && !(joinedAt && time(line) - joinedAt < 3000)) place = null;
+    }
+    return place;
 }
 
 // --- gpu-screen-recorder's own options, on Medal's Quality page ---
@@ -376,6 +492,7 @@ const UI_PATCHES = {
     "chunks/renderer-RecorderSettings.js": [
         ["only the recording mode", /(\(0,(\w+)\.jsx\)\(\w+,\{\}\)),\(0,\2\.jsx\)\(\w+,\{\}\),\(0,\2\.jsx\)\(\w+,\{\}\),\(0,\2\.jsx\)\(\w+,\{\}\)\]\}\);export\{/, "$1]});export{"],
         ["the monitor to record", recorderMonitorPage],
+        ["game detection", recorderGamesPage],
     ],
     "chunks/renderer-Quality.js": [["gpu-screen-recorder options", qualityPage]],
     // pages for what the recorder can't do: webcam/keyboard overlays, auto clipping, per-game settings
@@ -518,6 +635,53 @@ function recorderMonitorPage(code) {
         + `children:(0,${J}.jsxs)("div",{className:"flex flex-col gap-3",children:[(0,${J}.jsx)("span",{className:"text-sm text-foreground-300",children:"The monitor Medal records. On Linux it always records a whole monitor, also while you play."}),`
         + `(0,${J}.jsx)("div",{className:"flex flex-wrap gap-3",children:monitor.choices.map(${card})})]})})};`;
     return component + code.replace(end, `(0,$1.jsx)($2,{}),(0,$1.jsx)(__medalLinuxMonitorSection,{})]});export{`);
+}
+
+/**
+ * Recorder Settings gets a Game detection section (last): what it finds by itself, the programs you added (each with
+ * the Medal game it records as, and Remove), and "Add a running program": pick one, check or type the game's name,
+ * and Medal's own game matching finds it. A program with no match isn't added; its clips stay under Screen Recording.
+ */
+function recorderGamesPage(code) {
+    const end = /(\(0,(\w+)\.jsx\)\(\w+,\{\}\))\]\}\);export\{/;
+    const section = code.match(/\(0,\w+\.jsx\)\((\w+),\{header:\(0,\w+\.jsx\)\("div",\{id:\w+\.anchorId,children:\(0,\w+\.jsx\)\((\w+),\{children:/);
+    const react = code.match(/\(0,(\w+)\.useMemo\)/);
+    const J = code.match(end)?.[2];
+    if (!J || !section || !react) return code;
+    const [, Section, Header] = section, [, R] = react;
+    const x = (type, props) => `(0,${J}.jsx)(${type},${props})`, xs = (type, props) => `(0,${J}.jsxs)(${type},${props})`;
+    const button = (primary = false) => `"cursor-pointer rounded-md px-3 py-1.5 text-sm disabled:opacity-50 `
+        + (primary ? `bg-brand-primary-500 font-medium text-neutral-1000 hover:opacity-85"` : `border border-stroke-0/16 hover:border-stroke-0/32"`);
+    const component = `var __medalLinuxGamesSection=()=>{const[o,setO]=${R}.useState(null),[progs,setProgs]=${R}.useState(null),[pick,setPick]=${R}.useState(null),`
+        + `[name,setName]=${R}.useState(""),[msg,setMsg]=${R}.useState(null),[busy,setBusy]=${R}.useState(!1);`
+        + `const ask=(m,p)=>MedalIPC.sendRecorderWSRequest(m,p||{});`
+        + `${R}.useEffect(()=>{const load=()=>ask("linuxGameDetection").then(r=>r&&setO(r));load();const t=setInterval(load,5000);return()=>clearInterval(t)},[]);`
+        + `if(!o)return null;`
+        + `const open=()=>{setMsg(null);setPick(null);setProgs([]);ask("linuxRunningPrograms").then(r=>setProgs(r||[]))};`
+        + `const choose=p=>{setPick(p);setName(p.words);setMsg(null)};`
+        + `const add=()=>{setBusy(!0);ask("linuxAddGameProgram",{program:pick.program??pick.name,name}).then(r=>{setBusy(!1);if(!r)return;setO(r);`
+        + `if(r.added){setMsg("Clips recorded while "+r.added.program+" runs now go under "+r.added.categoryName+".");setProgs(null);setPick(null)}`
+        + `else setMsg("Medal has no game called \\""+name+"\\". Try its name as Medal shows it; until then its clips go under Screen Recording.")})};`
+        + `const remove=g=>ask("linuxRemoveGameProgram",{program:g.program}).then(r=>r&&setO(r));`
+        + `const playing=o.playing?"Playing now: "+o.playing.categoryName+(o.playing.experience?" ("+o.playing.experience+")":""):"No game running right now. Clips go under Screen Recording.";`
+        + `const list=progs&&${xs('"div"', `{className:"flex max-h-72 flex-col gap-1 overflow-y-auto rounded-lg border border-stroke-0/16 p-2",children:[`
+            + `progs.length?null:${x('"span"', '{className:"p-2 text-sm text-foreground-300",children:"Looking for running programs..."}')},`
+            + `...progs.map(p=>${x('"button"', '{type:"button",onClick:()=>choose(p),className:"cursor-pointer rounded-md px-2 py-1.5 text-left text-sm hover:bg-neutral-0/8",children:p.label},p.name')})]}`)};`
+        + `const form=pick&&${xs('"div"', `{className:"flex flex-col gap-2 rounded-lg border border-stroke-0/16 p-3",children:[`
+            + `${x('"span"', '{className:"text-sm",children:"Program: "+pick.label}')},`
+            + `${x('"label"', '{className:"text-sm text-foreground-300",htmlFor:"linux-game-name",children:"The game, as Medal names it:"}')},`
+            + `${x('"input"', '{id:"linux-game-name",value:name,onChange:e=>setName(e.target.value),onKeyDown:e=>e.key==="Enter"&&name.trim()&&add(),className:"w-80 rounded-md border border-stroke-0/16 bg-transparent px-2 py-1.5 text-sm"}')},`
+            + `${xs('"div"', `{className:"flex gap-2",children:[${x('"button"', `{type:"button",disabled:busy||!name.trim(),onClick:add,className:${button(true)},children:busy?"Looking...":"Find in Medal"}`)},`
+                + `${x('"button"', `{type:"button",onClick:()=>setPick(null),className:${button()},children:"Back"}`)}]}`)}]}`)};`
+        + `return ${x(Section, `{header:${x('"div"', `{id:"linux-games",children:${x(Header, '{children:"Game detection"}')}}`)},children:${xs('"div"', `{className:"flex flex-col gap-3",children:[`
+            + `${x('"span"', '{className:"text-sm text-foreground-300",children:"Medal finds Steam games, Roblox (Sober) and Fortnite by itself. For another game, start it, then add its program here. Clips of anything Medal doesn\'t know go under Screen Recording."}')},`
+            + `${x('"span"', '{className:"text-sm",children:playing}')},`
+            + `o.games.length?${x('"div"', `{className:"flex flex-col gap-1",children:o.games.map(g=>${xs('"div"', `{className:"flex items-center justify-between gap-3 rounded-md bg-neutral-0/4 px-3 py-2 text-sm",children:[`
+                + `${x('"span"', '{children:g.program+"  →  "+g.categoryName}')},${x('"button"', `{type:"button",onClick:()=>remove(g),className:${button()},children:"Remove"}`)}]},g.program`)})}`)}:null,`
+            + `progs===null?${x('"div"', `{children:${x('"button"', `{type:"button",onClick:open,className:${button()},children:"Add a running program"}`)}}`)}:`
+            + `(pick?form:${xs('"div"', `{className:"flex flex-col gap-2",children:[list,${x('"div"', `{className:"flex gap-2",children:[${x('"button"', `{type:"button",onClick:open,className:${button()},children:"Refresh"}`)},${x('"button"', `{type:"button",onClick:()=>setProgs(null),className:${button()},children:"Cancel"}`)}]}`)}]}`)}),`
+            + `msg&&${x('"span"', '{className:"text-sm text-foreground-300",children:msg}')}]}`)}}`)}};`;
+    return component + code.replace(end, `$1,(0,$2.jsx)(__medalLinuxGamesSection,{})]});export{`);
 }
 
 /** The Quality page with gpu-screen-recorder's options, which it gets from and saves to the recorder */
@@ -809,7 +973,9 @@ function install() {
             gameCategoryId: game?.categoryId ?? SCREEN_RECORDING,
             ...(game ? { processName: game.processName } : {}),
             createdAt: Date.now(),
-            metadata: { triggerType: "Hotkey", clipDurationSec: seconds, exportStatsDuration: seconds },
+            // a Roblox experience: Medal uploads it as the clip's subgame (from the Windows recorder's event data)
+            metadata: { triggerType: "Hotkey", clipDurationSec: seconds, exportStatsDuration: seconds,
+                ...(game?.roblox?.subgameId ? { eventobj: { data: { subgameId: game.roblox.subgameId } } } : {}) },
         });
     }
 
@@ -1012,26 +1178,58 @@ function install() {
         }
         return null;
     };
-    /** Running Steam games: app id → a process name */
-    function runningSteamGames() {
-        const out = new Map();
+    /** Running processes as game detection and the picker want them: program name, Flatpak app, Steam app id, window */
+    function scanProcs() {
+        const out = [];
         let pids = [];
         try { pids = fs.readdirSync("/proc").filter(p => /^\d+$/.test(p)); } catch { return out; }
         for (const pid of pids) {
-            let id;
-            try { id = steamAppId(fs.readFileSync(`/proc/${pid}/environ`)); } catch { continue; }
+            let cmdline, comm;
+            try {
+                cmdline = fs.readFileSync(`/proc/${pid}/cmdline`, "utf8");
+                comm = fs.readFileSync(`/proc/${pid}/comm`, "utf8").trim();
+            } catch { continue; } // gone already, or not ours to read
+            // some sandboxed programs (Sober) don't let others read their environment
+            let environ = "", cgroup = "";
+            try { environ = fs.readFileSync(`/proc/${pid}/environ`, "latin1"); } catch {}
+            try { cgroup = fs.readFileSync(`/proc/${pid}/cgroup`, "utf8"); } catch {}
+            const argv = cmdline.split("\0");
+            let tty = false;
+            try { tty = /^\/dev\/(pts\/|tty)/.test(fs.readlinkSync(`/proc/${pid}/fd/0`)); } catch {}
+            out.push({ pid: Number(pid), comm, name: programName(argv[0], comm), flatpak: flatpakApp(cgroup), steamAppId: steamAppId(environ),
+                gui: /(?:^|\0)(?:WAYLAND_DISPLAY|DISPLAY)=/.test(environ), helper: argv.some(a => a.startsWith("--type=")), tty });
+        }
+        return out;
+    }
+    /** Running Steam games: app id → a process name */
+    function runningSteamGames(procs) {
+        const out = new Map();
+        for (const { steamAppId: id, comm } of procs) {
             if (!id) continue;
-            let comm = "";
-            try { comm = fs.readFileSync(`/proc/${pid}/comm`, "utf8").trim(); } catch {}
             // the game's own process rather than Steam's launch helpers
             if (!out.has(id) || /\.exe$/i.test(comm) || !/^(reaper|steam|pv-|pressure|srt-|proton|python|wine|bwrap|sh|bash)/i.test(comm)) out.set(id, comm);
         }
         return out;
     }
-    const unknown = new Set(); // app ids with no Medal game (tools, or not in Medal's list)
+    /** Every running game, most specific first: Steam's, then programs you added, then KNOWN_GAMES */
+    function runningGames(procs) {
+        const steam = [...runningSteamGames(procs)].map(([appId, processName]) => {
+            const name = steamName(appId);
+            return { key: `steam:${appId}`, name: name && !STEAM_TOOLS.test(name) ? name : null, processName, appId };
+        });
+        return [...steam, ...programGames(procs, options.games ?? [])];
+    }
+    // games with no Medal game (Steam's tools, or not in Medal's list), and when that was found: asked again after a
+    // minute, as the lookup also fails while Medal is signing in or its servers don't answer
+    const unknown = new Map();
+    const gameContexts = () => [{ type: "CATEGORY", externalId: game.categoryId, metadata: { recording: recording() } },
+        ...(game.roblox?.universeId ? [{ type: "ROBLOX_UNIVERSE", externalId: game.roblox.universeId, metadata: { name: game.roblox.name ?? "" } }] : [])];
     async function checkGames() {
-        const running = runningSteamGames();
-        if (game && running.has(game.appId)) return;
+        const running = runningGames(scanProcs());
+        if (game && running.some(g => g.key === game.key)) {
+            if (game.known === "roblox") await checkRoblox();
+            return;
+        }
         if (game) {
             const ended = game;
             game = null;
@@ -1039,20 +1237,90 @@ function install() {
             await call("gameState", { contexts: [], sessionId: ended.sessionId }).catch(() => {});
             await call("gameEnded", { categoryId: ended.categoryId, categoryName: ended.categoryName }).catch(() => {});
         }
-        const lookup = globalThis[GAME_LOOKUP];
+        const lookup = globalThis[GAME_LOOKUP], info = globalThis[GAME_INFO];
         if (!lookup) return;
-        for (const [appId, processName] of running) {
-            if (unknown.has(appId)) continue;
-            const name = steamName(appId);
-            const categoryId = name && !STEAM_TOOLS.test(name) ? await lookup(name).catch(() => null) : null;
-            if (!categoryId) { unknown.add(appId); if (name && !STEAM_TOOLS.test(name)) log(`"${name}" isn't one of Medal's games`); continue; }
-            game = { appId, categoryId, categoryName: name, processName, sessionId: randomUUID() };
-            log(`game started: ${name} (Steam ${appId}, Medal ${categoryId})`);
-            await call("gameStarted", { categoryId, categoryName: name }).catch(e => warn("gameStarted:", e.message));
-            await call("gameState", { sessionId: game.sessionId,
-                contexts: [{ type: "CATEGORY", externalId: categoryId, metadata: { recording: recording() } }] }).catch(e => warn("gameState:", e.message));
+        for (const found of running) {
+            if (Date.now() - (unknown.get(found.key) ?? 0) < 60000) continue;
+            const categoryId = found.categoryId ?? (found.name ? await lookup(found.name).catch(() => null) : null);
+            if (!categoryId) { unknown.set(found.key, Date.now()); if (found.name) log(`no Medal game found for "${found.name}" (asking again in a minute)`); continue; }
+            const categoryName = found.categoryName ?? info?.(categoryId)?.categoryName ?? found.name;
+            game = { ...found, categoryId, categoryName, sessionId: randomUUID() };
+            log(`game started: ${categoryName} (${found.key}, Medal ${categoryId})`);
+            await call("gameStarted", { categoryId, categoryName }).catch(e => warn("gameStarted:", e.message));
+            if (game.known === "roblox") await checkRoblox(true);
+            else await call("gameState", { sessionId: game.sessionId, contexts: gameContexts() }).catch(e => warn("gameState:", e.message));
             return;
         }
+    }
+
+    // Roblox: the experience being played, from Sober's log, tells Medal which one (its "subgame"), as Medal's Windows
+    // recorder does. Clips are tagged with it, which Roblox quests count.
+    const soberLogs = path.join(home, ".var", "app", SOBER, "data", "sober", "sober_logs");
+    const robloxNames = new Map(); // place id → { universeId, name }
+    async function robloxExperience(place) {
+        if (robloxNames.has(place.placeId)) return robloxNames.get(place.placeId);
+        const get = url => fetch(url, { signal: AbortSignal.timeout(8000) }).then(r => r.ok ? r.json() : null).catch(() => null);
+        const universeId = place.universeId ?? (await get(`https://apis.roblox.com/universes/v1/places/${place.placeId}/universe`))?.universeId?.toString();
+        if (!universeId) return null;
+        const name = (await get(`https://games.roblox.com/v1/games?universeIds=${universeId}`))?.data?.[0]?.name ?? null;
+        // Medal's own id for it, which its server tags clips with; not cached while Medal can't say (signed out, offline)
+        const subgame = await globalThis[SUBGAME]?.(universeId)?.catch(e => (warn("Medal subgame:", e.message), null));
+        const subgameId = subgame?.subgameId ?? subgame?.id ?? null;
+        const experience = { universeId, name, subgameId: subgameId == null ? null : String(subgameId) };
+        if (subgameId != null) robloxNames.set(place.placeId, experience);
+        return experience;
+    }
+    function soberLog() {
+        try {
+            const newest = fs.readdirSync(soberLogs).map(f => path.join(soberLogs, f)).filter(f => fs.statSync(f).isFile())
+                .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0];
+            if (!newest) return "";
+            const { size } = fs.statSync(newest), fd = fs.openSync(newest, "r");
+            try {
+                const length = Math.min(size, 1 << 20), buf = Buffer.alloc(length);
+                fs.readSync(fd, buf, 0, length, size - length);
+                return buf.toString("utf8");
+            } finally { fs.closeSync(fd); }
+        } catch { return ""; }
+    }
+    async function checkRoblox(force = false) {
+        const playing = game;
+        const place = robloxPlace(soberLog());
+        const experience = place ? await robloxExperience(place) : null;
+        if (game !== playing) return;
+        const before = game.roblox?.universeId ?? null;
+        game.roblox = experience;
+        if (!force && before === (experience?.universeId ?? null)) return;
+        log(experience ? `Roblox experience: ${experience.name ?? "?"} (universe ${experience.universeId}, Medal subgame ${experience.subgameId ?? "unknown"})` : "Roblox: not in an experience");
+        await call("gameState", { sessionId: game.sessionId, contexts: gameContexts() }).catch(e => warn("gameState:", e.message));
+    }
+
+    // Programs you add on Recorder Settings (Game detection): one you pick from the running programs, matched to one
+    // of Medal's games by a name (the program's, or one you type) the way Medal matches imported clips.
+    const detectionState = () => ({ games: options.games ?? [], playing: game ? { categoryName: game.categoryName,
+        experience: game.roblox?.name ?? null, processName: game.processName ?? null } : null });
+    function runningPrograms() {
+        try { return pickablePrograms(scanProcs(), process.pid); } catch { return []; }
+    }
+    async function addGameProgram({ program, name } = {}) {
+        program = String(program ?? "").trim();
+        name = String(name ?? "").trim() || programWords(program);
+        const lookup = globalThis[GAME_LOOKUP], info = globalThis[GAME_INFO];
+        if (!program || !lookup) return { ...detectionState(), added: null };
+        const categoryId = await lookup(name).catch(() => null);
+        if (!categoryId) return { ...detectionState(), added: null };
+        const categoryName = info?.(categoryId)?.categoryName ?? name;
+        const rule = { program, categoryId, categoryName };
+        saveOptions({ ...options, games: [...(options.games ?? []).filter(g => g.program.toLowerCase() !== program.toLowerCase()), rule] });
+        unknown.clear();
+        log(`added ${program} as ${categoryName} (Medal ${categoryId})`);
+        if (gameTimer) checkGames().catch(e => warn("game detection:", e.message));
+        return { ...detectionState(), added: rule };
+    }
+    function removeGameProgram({ program } = {}) {
+        saveOptions({ ...options, games: (options.games ?? []).filter(g => g.program !== program) });
+        if (gameTimer) checkGames().catch(e => warn("game detection:", e.message));
+        return detectionState();
     }
     function watchGames(on) {
         clearInterval(gameTimer);
@@ -1088,6 +1356,10 @@ function install() {
             case "linuxSetRecorderOption": return setRecorderOption(params);
             case "linuxAudioOptions": return audioSettings();
             case "linuxSetAudioOption": return setAudioOption(params);
+            case "linuxGameDetection": return detectionState();
+            case "linuxRunningPrograms": return runningPrograms();
+            case "linuxAddGameProgram": return addGameProgram(params);
+            case "linuxRemoveGameProgram": return removeGameProgram(params);
         }
     }
 
@@ -1143,7 +1415,7 @@ function install() {
 }
 
 module.exports = {
-    HOOK, PATCHES, hideIds, monitorField, recorderMonitorPage, statusMenu, otherRecorders, otherRecordersText, exposeGameLookup, vdfValues, steamAppId, UI_PATCHES, GSR_FIELDS, patchRecorder, qualityPage, applySettings, hotkeys, clipLength, accelerator,
+    HOOK, PATCHES, hideIds, recorderGamesPage, programName, flatpakApp, programWords, programGames, pickablePrograms, robloxPlace, KNOWN_GAMES, monitorField, recorderMonitorPage, statusMenu, otherRecorders, otherRecordersText, exposeGameLookup, robloxSubgame, vdfValues, steamAppId, UI_PATCHES, GSR_FIELDS, patchRecorder, qualityPage, applySettings, hotkeys, clipLength, accelerator,
     keyName, heldModifiers, gsrOptions, gsrArgs, audioDevices, audioOptions, audioTracks, titleTracksArgs, TRACK_TITLES, audioPage, monitors, activeDisplays, captureTarget, medalResolution, medalDefaults,
     medalCodecs, install,
 };
