@@ -95,22 +95,13 @@ git clone https://github.com/Dave-Swagten/medaltv-linux && cd medaltv-linux
 ./install.sh
 ```
 
-On Arch, CachyOS, EndeavourOS and Manjaro you can install it as a package instead (it's coming to the AUR):
-
-```sh
-git clone https://github.com/Dave-Swagten/medaltv-linux && cd medaltv-linux/packaging/aur
-makepkg -si
-```
-
-The package brings gpu-screen-recorder and everything else Medal needs. Medal itself is downloaded the first time you
-start it, and updated there from then on. medaltv-linux itself doesn't update on its own as a package: run `git pull`
-and `makepkg -si` there again for a new release. Coming from `./install.sh`? The first start moves your launcher and
-Automatic Startup over to the package's.
-
 Without git: download the [latest release](https://github.com/Dave-Swagten/medaltv-linux/releases/latest)
 (Source code, tar.gz), extract it and run `./install.sh` in it. The folder can be deleted afterwards.
 
 Start Medal from your app menu, or run `medaltv`.
+
+An AUR package (`yay -S medaltv-linux`) is coming soon. Until then, `install.sh` works on Arch, CachyOS and
+EndeavourOS too, and keeps itself up to date.
 
 MedalMod comes from MedalMod's latest GitHub release, which is built from its `main` branch. `./install.sh --no-medalmod` skips it
 (delete `~/.local/share/medaltv-linux/no-medalmod` to undo).
