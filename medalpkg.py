@@ -4,10 +4,13 @@
   medalpkg.py electron <package>        prints the Electron version Medal is built on
   medalpkg.py resources <package> <dir> extracts lib/app/resources/ into <dir>
   medalpkg.py clipsound <file>          saves Medal's clip sound, from its Windows recorder, as <file>
+  medalpkg.py integrity <file>          <file>'s npm-style integrity (sha512-<base64>), to check an npm download
 
 Medal's packages are zips compressed with Zstandard, which unzip cannot read; Python's zipfile can
 from 3.14 on.
 """
+import base64
+import hashlib
 import io
 import json
 import os
@@ -103,6 +106,15 @@ def clip_sound():
     return dll[at:at + size]
 
 
+def integrity(path):
+    """A file's SHA-512 as npm gives it for each package (its dist.integrity)"""
+    digest = hashlib.sha512()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            digest.update(chunk)
+    return "sha512-" + base64.b64encode(digest.digest()).decode()
+
+
 if __name__ == "__main__":
     cmd = sys.argv[1]
     if cmd == "newest":
@@ -113,6 +125,8 @@ if __name__ == "__main__":
         print(open_package(sys.argv[2]).read("lib/app/version").decode().strip())
     elif cmd == "resources":
         extract_resources(open_package(sys.argv[2]), sys.argv[3])
+    elif cmd == "integrity":
+        print(integrity(sys.argv[2]))
     elif cmd == "clipsound":
         sound = clip_sound()
         with open(sys.argv[2] + ".part", "wb") as f:

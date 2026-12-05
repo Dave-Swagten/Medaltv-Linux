@@ -9,6 +9,7 @@
 
 <p align="center">
   <a href="https://github.com/Dave-Swagten/medaltv-linux/releases/latest"><img src="https://img.shields.io/github/v/release/Dave-Swagten/medaltv-linux?style=flat-square&labelColor=14160f&color=b8e63c&label=release" alt="Latest release"></a>
+  <a href="https://github.com/Dave-Swagten/medaltv-linux/actions/workflows/test.yml"><img src="https://img.shields.io/github/actions/workflow/status/Dave-Swagten/medaltv-linux/test.yml?branch=main&style=flat-square&labelColor=14160f&color=b8e63c&label=tests" alt="Tests"></a>
   <a href="https://github.com/Dave-Swagten/medaltv-linux/stargazers"><img src="https://img.shields.io/github/stars/Dave-Swagten/medaltv-linux?style=flat-square&labelColor=14160f&color=b8e63c&logo=github&logoColor=white" alt="Stars"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-b8e63c?style=flat-square&labelColor=14160f" alt="License: GPL-3.0"></a>
   <img src="https://img.shields.io/badge/Wayland%20%26%20X11-supported-b8e63c?style=flat-square&labelColor=14160f&logo=linux&logoColor=white" alt="Wayland and X11">
@@ -100,8 +101,9 @@ git clone https://github.com/Dave-Swagten/medaltv-linux && cd medaltv-linux
 ./install.sh
 ```
 
-Without git: download the [latest release](https://github.com/Dave-Swagten/medaltv-linux/releases/latest)
-(Source code, tar.gz), extract it and run `./install.sh` in it. The folder can be deleted afterwards.
+Without git: download `medaltv-linux-<version>.tar.gz` and `SHA256SUMS` from the
+[latest release](https://github.com/Dave-Swagten/medaltv-linux/releases/latest), check it with
+`sha256sum -c SHA256SUMS`, extract it and run `./install.sh` in it. The folder can be deleted afterwards.
 
 Start Medal from your app menu, or run `medaltv`.
 
@@ -111,14 +113,43 @@ EndeavourOS too, and keeps itself up to date.
 MedalMod comes from MedalMod's latest GitHub release, which is built from its `main` branch. `./install.sh --no-medalmod` skips it
 (delete `~/.local/share/medaltv-linux/no-medalmod` to undo).
 
+<details>
+<summary><b>What install.sh does, before you run it</b></summary>
+<br>
+
+- **No root.** Everything goes in your home folder: the app in `~/.local/share/medaltv-linux`, its downloads in
+  `~/.cache/medaltv-linux`, the `medaltv` launcher in `~/.local/bin` and a menu entry in
+  `~/.local/share/applications`. Medal keeps its own data in `~/.config/Medal`, as on Windows. The one exception: if
+  gpu-screen-recorder is missing, it shows the `sudo pacman`/`apt` (or Flatpak) command and asks before running it.
+- **Every download is checked** against the checksum its publisher gives, and the install stops if one doesn't match:
+  - Medal's official Windows release, from Medal's own update feed (`cdn.medal.tv`), against the SHA256 in that feed
+  - Electron for Linux, from Electron's GitHub releases, against their `SHASUMS256.txt`
+  - Medal's SQLite driver for Linux (`better-sqlite3`), from npm, against npm's integrity hash
+  - medaltv-linux's own updates, against the `SHA256SUMS` that [GitHub Actions](.github/workflows/release.yml) adds to
+    each release after the [tests](.github/workflows/test.yml) pass
+
+  MedalMod comes from [its latest release](https://github.com/Dave-Swagten/MedalMod/releases/latest), built from
+  its source by GitHub Actions, and Medal's clip sound is read from Medal's Windows recorder on `cdn.medal.tv`.
+- **Nothing of Medal's is in this repo.** It's built on your PC from Medal's own download: Medal's app code runs on
+  Linux Electron, with [loader.js](loader.js), [recorder.js](recorder.js) and [portal.js](portal.js) swapped in for
+  the Windows-only parts.
+- **Medal runs without Chromium's sandbox** (`--no-sandbox`): that sandbox needs a helper owned by root, and this
+  installs nothing as root.
+- **`./install.sh --uninstall`** removes all of the above. Your Medal data and clips stay.
+
+The whole thing is about 2,600 lines in five files ([install.sh](install.sh), [medalpkg.py](medalpkg.py) and the
+three above), small enough to read before you run it.
+
+</details>
+
 ## 🔄 Updates
 
 `medaltv` checks for new releases of Medal, MedalMod and medaltv-linux itself every time it starts, and rebuilds
 when one of them has a new version. Medal's own updater is turned off. Run `./install.sh` any time to check by hand.
 
 medaltv-linux follows this repo's [releases](https://github.com/Dave-Swagten/medaltv-linux/releases), not its `main`
-branch: when there's a newer release than the one you installed, the launcher downloads it, replaces its copy of the
-installer (in `~/.local/share/medaltv-linux/installer`) and rebuilds Medal with it. Your clone or download folder is
+branch: when there's a newer release than the one you installed, the launcher downloads it, checks it against the
+release's `SHA256SUMS`, replaces its copy of the installer (in `~/.local/share/medaltv-linux/installer`) and rebuilds Medal with it. Your clone or download folder is
 left alone. To stay on your version, create `~/.local/share/medaltv-linux/no-self-update`.
 
 Installed before v0.2.0? Update once by hand (`git pull && ./install.sh` in your clone, or `./install.sh` from the

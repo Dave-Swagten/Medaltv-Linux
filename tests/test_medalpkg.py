@@ -6,7 +6,7 @@ import unittest
 import zipfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from medalpkg import extract_resources, newest_full  # noqa: E402
+from medalpkg import extract_resources, integrity, newest_full  # noqa: E402
 
 
 def asset(version, kind="Full"):
@@ -50,6 +50,15 @@ class ExtractResources(unittest.TestCase):
         z = package({"lib/app/resources/../../../evil": b"x"})
         with tempfile.TemporaryDirectory() as d, self.assertRaises(ValueError):
             extract_resources(z, d)
+
+
+class Integrity(unittest.TestCase):
+    def test_matches_npm(self):
+        # npm's integrity for a file holding "hello\n"
+        with tempfile.NamedTemporaryFile() as f:
+            f.write(b"hello\n")
+            f.flush()
+            self.assertEqual(integrity(f.name), "sha512-58IrmUxZ2c8rSOVJseJGZmNgRZMNPafBrLKZ0cO3+TH5Sq5B7dosKyB6NuEPi8uNRSI+VIePWzFufOO2vAGWKQ==")
 
 
 if __name__ == "__main__":

@@ -87,7 +87,13 @@ self_update() {
     echo "Updating medaltv-linux to $latest"
     mkdir -p "$CACHE"
     tgz=$CACHE/medaltv-linux-$latest.tar.gz src=$CACHE/medaltv-linux-src new=$DATA/installer.new
-    download "https://github.com/$REPO/archive/refs/tags/$latest.tar.gz" "$tgz" || return 0
+    # the release's own download and its checksum; until GitHub Actions has added them, the update waits
+    local sums sha
+    sums=$(curl -fsSL --max-time 15 "https://github.com/$REPO/releases/download/$latest/SHA256SUMS" 2>/dev/null) \
+        || { echo "medaltv-linux $latest isn't ready yet; updating next time" >&2; return 0; }
+    sha=$(sed -nE "s/^([0-9a-f]{64})  medaltv-linux-$latest\.tar\.gz$/\1/p" <<<"$sums")
+    download "https://github.com/$REPO/releases/download/$latest/medaltv-linux-$latest.tar.gz" "$tgz" || return 0
+    checksum_ok "$tgz" "$sha" || { rm -f "$tgz"; echo "medaltv-linux $latest failed its checksum; not updating" >&2; return 0; }
     rm -rf "$src" "$new"
     mkdir -p "$src" "$new"
     tar -xzf "$tgz" -C "$src" --strip-components=1 || { rm -rf "$src" "$new" "$tgz"; echo "medaltv-linux $latest's download is broken" >&2; return 0; }
@@ -109,6 +115,17 @@ download() { # url dest: kept in the cache; an interrupted download stays .part 
     [ -f "$2" ] && return
     curl -fL --progress-bar -o "$2.part" "$1"
     mv "$2.part" "$2"
+}
+# Every download is checked against the checksum its publisher gives: Medal's update feed, Electron's SHASUMS256.txt,
+# npm's integrity, and this repo's SHA256SUMS (made by GitHub Actions for each release)
+checksum_ok() { # file sha256
+    [ -n "$2" ] && [ "$(sha256sum "$1" | cut -d' ' -f1)" = "$2" ]
+}
+verify() { # file sha256 what: stops the install, and drops the file, when it doesn't match
+    checksum_ok "$1" "$2" && return
+    rm -f "$1"
+    echo "$3 failed its checksum; run again to re-download" >&2
+    exit 1
 }
 
 if [ "$here" = "$DATA/installer" ] && [ ! -f "$DATA/no-self-update" ]; then self_update "$@"; fi
@@ -174,17 +191,15 @@ echo "Installing Medal $medal_ver, MedalMod ${mm_tag:-none}"
 # --- Medal's own package (a zip) ---
 pkg=$CACHE/$medal_file
 download "$FEED/$medal_file" "$pkg"
-if [ "$(sha256sum "$pkg" | cut -d' ' -f1)" != "$medal_sha" ]; then
-    rm -f "$pkg"
-    echo "Medal's package failed its checksum; run again to re-download" >&2
-    exit 1
-fi
+verify "$pkg" "$medal_sha" "Medal's package"
 for old in "$CACHE"/Medal-*-full.nupkg; do [ "$old" = "$pkg" ] || rm -f "$old"; done
 
 electron_ver=$(python3 "$here/medalpkg.py" electron "$pkg")
 
 electron_zip=$CACHE/electron-v$electron_ver-linux-x64.zip
-download "https://github.com/electron/electron/releases/download/v$electron_ver/electron-v$electron_ver-linux-x64.zip" "$electron_zip"
+electron_url=https://github.com/electron/electron/releases/download/v$electron_ver
+download "$electron_url/electron-v$electron_ver-linux-x64.zip" "$electron_zip"
+verify "$electron_zip" "$(curl -fsSL "$electron_url/SHASUMS256.txt" | sed -nE "s/^([0-9a-f]{64}) \*electron-v$electron_ver-linux-x64\.zip$/\1/p")" "Electron $electron_ver"
 
 # --- build the new app next to the old one, then swap ---
 new=$DATA/app.new
@@ -212,6 +227,12 @@ unpacked=$new/resources/_app.asar.unpacked
 sqlite_ver=$(basename "$unpacked"/lib/binding/napi-*-win32-x64 | sed -E 's/^napi-(.+)-win32-x64$/\1/')
 sqlite_tgz=$CACHE/better-sqlite3-$sqlite_ver.tgz
 download "https://registry.npmjs.org/better-sqlite3/-/better-sqlite3-$sqlite_ver.tgz" "$sqlite_tgz"
+sqlite_integrity=$(curl -fsSL "https://registry.npmjs.org/better-sqlite3/$sqlite_ver" | python3 -c 'import json,sys; print(json.load(sys.stdin)["dist"]["integrity"])')
+if [ "$(python3 "$here/medalpkg.py" integrity "$sqlite_tgz")" != "$sqlite_integrity" ]; then
+    rm -f "$sqlite_tgz"
+    echo "better-sqlite3 $sqlite_ver failed its checksum; run again to re-download" >&2
+    exit 1
+fi
 core=$new/resources/medal-core/lib
 mkdir -p "$core/binding/napi-$sqlite_ver-linux-x64"
 tar -xzOf "$sqlite_tgz" package/prebuilds/linux-x64.node > "$core/binding/napi-$sqlite_ver-linux-x64/better_sqlite3.node"
