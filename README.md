@@ -179,8 +179,8 @@ to a bottle, are named from the launcher's library and matched with Medal's game
 only counts when Medal has a game of exactly that name, so a wrong guess never files your clips under another game.
 Wine's own programs, launchers, crash reporters and anti-cheat are ignored.
 
-Any other game, or one named differently from its folder: Recorder Settings › Game detection › **Add a running program**, pick it from the
-list and type the game as Medal names it; it's matched with Medal's own game search. A program Medal has no game for
+Any other game, or one named differently from its folder: Linux Recording › Game detection › **Add a running program**
+(also in the top bar's "Waiting for game" menu), pick it from the list and type the game as Medal names it; it's matched with Medal's own game search. A program Medal has no game for
 records under Screen Recording.
 
 The first time, the recorder sets Medal up with gpu-screen-recorder's own defaults: your first monitor at its own
@@ -191,18 +191,23 @@ clips stay on your PC until you upload them. Change any of it in Medal afterward
 <summary><b>What each settings page does on Linux</b></summary>
 <br>
 
-- **Capture Hotkeys**: clip hotkeys and their lengths; click one and press the new keys. On Wayland they go through
+Recording settings are on one page, **Linux Recording** (where Capture Hotkeys was): hotkeys, then what Recorder
+Settings, Quality and Audio had, whose own pages are hidden. Medal's settings search finds them there, and the Linux
+ones too.
+
+- **Hotkeys**: clip hotkeys and their lengths; click one and press the new keys. On Wayland they go through
   your desktop's global shortcuts (the GlobalShortcuts portal: KDE Plasma, GNOME and others), which may ask you to
   allow them the first time; a hotkey changed in Medal changes there too (KDE: System Settings › Shortcuts ›
   Medal). On X11 Medal grabs the keys itself.
-- **Recorder Settings**: Manual capture or Recording off, and the monitor to record: a card per monitor with a live
-  preview (the first one if none is picked). The Screen Recording page is hidden, as the monitor was the only thing
+- **Recorder settings**: Manual capture or Recording off, and the monitor to record: a card per monitor with a live
+  preview (the first one if none is picked). Game detection shows the game you're playing and the programs you added. The Screen Recording page is hidden, as the monitor was the only thing
   on it that works on Linux.
 - **Quality**: presets, or resolution, frame rate, bitrate, Video Encoder (GPU or CPU) and the codecs your GPU can
   do. Under them, gpu-screen-recorder's own options: constant bitrate or constant quality, color range and audio
   codec (kept in `~/.config/medaltv-linux/recorder.json`). A resolution as tall as the monitor records it as it is.
 - **The top bar's recorder menu** (click "Waiting for game"): pick the monitor (with previews) and microphone right
-  there. Windows' game and desktop capture picker is turned off, since Linux always records the monitor.
+  there, or add the game you're playing as a running program. Windows' game and desktop capture picker is turned off,
+  since Linux always records the monitor.
 - **Audio**: the output (what you hear) and microphone to record, both "System default" unless you pick a device,
   or no microphone. With Separate Audio Tracks (on by default, as on Windows) a clip has three audio tracks: both
   mixed, which players play, then what you hear and your microphone on their own. Medal's player and editor list

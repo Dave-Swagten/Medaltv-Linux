@@ -51,9 +51,23 @@ test("the patches match Medal's code", { skip: !asar || !existsSync(asar) }, () 
     const recorderPage = rs.reduce((code, [, find, replace]) => typeof find === "function" ? find(code) : code.replace(find, replace), read("chunks/renderer-RecorderSettings.js"));
     assert.match(recorderPage, /\(0,\w+\.jsx\)\(\w+,\{\}\),\(0,\w+\.jsx\)\(__medalLinuxMonitorSection,\{\}\),\(0,\w+\.jsx\)\(__medalLinuxGamesSection,\{\}\)\]\}\);export\{/);
     assert.ok(r.audioPage(read("chunks/renderer-Audio.js")).includes("(__medalLinuxAudio,{})"));
+    // the Recording page: every patch of each file, in order, still leaves the parts it needs
+    const all = file => r.UI_PATCHES[file].reduce((code, [, find, replace]) => typeof find === "function" ? find(code) : code.replace(find, replace), read(file));
+    const hotkeys = all("chunks/renderer-CaptureHotkeys.js");
+    assert.ok(hotkeys.includes('title:"Linux Recording"') && hotkeys.includes("(__medalLinuxPages,{})]});export{"));
+    for (const page of r.RECORDING_PAGES) assert.match(all(`chunks/renderer-${page}.js`), /=p=>\(0,\w+\.jsxs\)\(p\?\.bare\?\w+\.Fragment:/, page);
+    assert.match(all("chunks/renderer-SettingsLayout.js"), /\{to:"\/settings\/capture-hotkeys",children:"Linux Recording"\}/);
     const menu = r.statusMenu(read("renderer.min.js"));
     for (const part of ["(__medalLinuxMonitor,{})", "(__medalLinuxMic,{})"]) assert.ok(menu.includes(part), part);
     assert.match(menu, /RecordingEnabled\),\w+=!0/);
+    assert.match(menu, /onOpenCaptureSource:\w+,onClose:__medalLinuxClose\}/);
+    assert.match(menu, /\(0,\w+\.jsx\)\(__medalLinuxAddProgram,\{onClose:__medalLinuxClose\}\)\]\}\)/);
+    assert.match(menu, /\(\w+,\{onOpenCaptureSource:\w+,onClose:\w+\}\)/);
+    // search: Medal's results for the moved pages open Linux Recording, and ours are in the list
+    const build = r.searchResults(read("chunks/renderer-build.js"));
+    assert.equal(build.match(/path:__medalLinuxSearchPath\(\w+\.path\)/g)?.length, 2);
+    assert.match(r.searchList(read("renderer.min.js")), /storageSettingsV2:\w+=!1\}=\{\}\)=>\[\.\.\.__medalLinuxSearchEntries\(\),/);
+    assert.ok(r.recorderGamesPage(read("chunks/renderer-RecorderSettings.js")).includes('shape:"trash"'));
     for (const g of r.KNOWN_GAMES) assert.ok(main.includes(`${g.game.toUpperCase()}:"${g.categoryId}"`), `Medal's id for ${g.game}`);
     assert.match(r.exposeGameLookup(main), /;globalThis\.__medalLinuxGameId=\w+;globalThis\.__medalLinuxGameInfo=id=>\w+\.get\(id\)\?\?null;globalThis\.__medalLinuxSubgame=u=>\w+\.get\(`\/roblox\/universes\/\$\{u\}\/subgame`,(\w+)\.userId\?\{userId:\1\.userId\}:null\);$/);
 });
@@ -297,6 +311,37 @@ test("recorderGamesPage adds Game detection to Recorder Settings, or leaves code
     assert.equal(r.recorderGamesPage("const a=1;"), "const a=1;");
 });
 
+test("searchResults sends the moved pages' results to Linux Recording", () => {
+    // a stand-in with the shape of Medal's two entry builders
+    const code = 'f=(e,a)=>{return{id:`${a.path}#page`,path:a.path,anchorId:null,kind:"page",parentLabels:[],displayLabel:r,x:1}},'
+        + 's=(e,a,r,n)=>{return{id:"",path:a.path,anchorId:n.anchorId,kind:"row",parentLabels:[i(e,a.label),i(e,r.label)],displayLabel:t}};';
+    const out = r.searchResults(code);
+    const pageOf = path => new Function("i", "r", `${out};return f`)((e, l) => l, path)(0, { path, label: "L" });
+    assert.deepEqual(pageOf("/settings/quality"), { id: "/settings/quality#page", path: "/settings/capture-hotkeys", anchorId: null, kind: "page", parentLabels: ["Linux Recording"], displayLabel: "/settings/quality", x: 1 });
+    assert.equal(pageOf("/settings/capture-hotkeys").displayLabel, "Linux Recording");
+    assert.deepEqual(pageOf("/settings/capture-hotkeys").parentLabels, []);
+    assert.equal(pageOf("/settings/general").path, "/settings/general");
+    const rowOf = path => new Function("i", "t", `${out};return s`)((e, l) => l, "Bitrate")(0, { path, label: "Quality" }, { label: "Video" }, { anchorId: "x" });
+    assert.deepEqual(rowOf("/settings/quality").parentLabels, ["Linux Recording", "Video"]);
+    assert.equal(rowOf("/settings/quality").path, "/settings/capture-hotkeys");
+    assert.deepEqual(rowOf("/settings/general").parentLabels, ["Quality", "Video"]);
+    assert.equal(r.searchResults("const a=1;"), "const a=1;");
+});
+
+test("our settings are search entries on Linux Recording", () => {
+    const entries = r.searchEntries();
+    assert.equal(entries.length, r.SEARCH_ROWS.length);
+    for (const e of entries) {
+        assert.equal(e.path, "/settings/capture-hotkeys");
+        assert.equal(e.parentLabels[0], "Linux Recording");
+        assert.equal(e.id, `/settings/capture-hotkeys#${e.anchorId}`);
+    }
+    assert.ok(entries.find(e => e.anchorId === "linux-games").searchableLabel.includes("add a running program"));
+    const list = r.searchList("x=({storageSettingsV2:m=!1}={})=>[...a()]");
+    assert.ok(list.endsWith("x=({storageSettingsV2:m=!1}={})=>[...__medalLinuxSearchEntries(),...a()]"));
+    assert.equal(r.searchList("const a=1;"), "const a=1;");
+});
+
 test("robloxSubgame asks Medal for its subgame the way its Discord status does, or adds nothing", () => {
     const code = "x=async(e,t)=>{const r=j.userId?{userId:j.userId}:null,[n]=await y(),A=a?.subgameId?await tc.get(`/roblox/universes/${a.subgameId}/subgame`,r).catch(()=>{}):void 0}";
     assert.equal(r.robloxSubgame(code), "globalThis.__medalLinuxSubgame=u=>tc.get(`/roblox/universes/${u}/subgame`,j.userId?{userId:j.userId}:null);");
@@ -400,4 +445,25 @@ test("bottlesPrograms reads the programs added to a bottle, Windows and Linux pa
     const exe = r.winePath("C:\\GOG Games\\The Witcher 3\\bin\\x64\\witcher3.exe", "/home/u/.local/share/bottles/bottles/Games");
     const library = { heroic: new Map(), installs: r.bottlesPrograms(yml, "/home/u/.local/share/bottles/bottles/Games") };
     assert.deepEqual(r.wineGames([{ name: "witcher3", exe }], library).map(g => g.name), ["The Witcher 3"]);
+});
+
+// stand-ins with the shape of Medal's settings pages (our own code, not Medal's)
+const page = (name, extra = "") => `import{j as e}from"./x.js";import{r as c}from"./y.js";${extra}var H=()=>null,P=p=>p.children,I=()=>null,S=()=>"section",${name}=()=>(0,e.jsxs)(P,{children:[(0,e.jsx)(H,{icon:(0,e.jsx)(I,{shape:"stars",size:64}),title:"T"}),(0,e.jsx)(S,{})]});export{${name} as default};`;
+
+test("barePage lets a page render without its page and header", () => {
+    const out = r.barePage(page("Q"));
+    assert.match(out, /Q=p=>\(0,e\.jsxs\)\(p\?\.bare\?e\.Fragment:P,\{children:\[p\?\.bare\?null:\(0,e\.jsx\)\(H,\{icon:/);
+    assert.equal(r.barePage("const a=1;"), "const a=1;");
+});
+
+test("recordingPage renames Capture Hotkeys and adds the other pages, or leaves code it doesn't recognise alone", () => {
+    const hotkeys = page("M", "").replace('title:"T"',
+        'title:(0,e.jsx)(o,{id:"capture-hotkeys",defaultMessage:[{type:0,value:"Capture Hotkeys"}]}),description:(0,e.jsx)(o,{id:"capture-hotkeys-header-desc-v2",defaultMessage:[{type:0,value:"Customize. "}]})')
+        .replace("var H=", "var X=(0,c.useState)(0),H=");
+    const out = r.recordingPage(hotkeys);
+    assert.ok(out.includes('title:"Linux Recording"'));
+    assert.ok(out.includes('id:"linux-recording-description"'));
+    assert.ok(out.endsWith(",(0,e.jsx)(__medalLinuxPages,{})]});export{M as default};"));
+    for (const p of r.RECORDING_PAGES) assert.ok(out.includes(`import("./renderer-${p}.js")`), p);
+    assert.equal(r.recordingPage(page("M")), page("M"));
 });

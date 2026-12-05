@@ -625,16 +625,98 @@ const hideIds = ids => code => `document.head.append(Object.assign(document.crea
 /** A patch that drops a settings page's link from the settings menu */
 const hideSettingsLink = (name, page) => [`no ${name} page`, new RegExp(`(\\(0,\\w+\\.jsx\\)\\(\\w+,\\{to:"/settings/${page}")`), "!1&&$1"];
 
+// One Recording page: with Windows' options gone, Capture Hotkeys, Recorder Settings, Quality and Audio each have little
+// left, so Capture Hotkeys (where Settings opens) becomes "Linux Recording" and shows the other three below its hotkeys, each
+// without its own page and header; their links leave the settings menu. Their own routes still work, for Medal's links
+// and settings search.
+const RECORDING_PAGES = ["RecorderSettings", "Quality", "Audio"];
+
+// --- Settings search ---
+
+const RECORDING_PATH = "/settings/capture-hotkeys", RECORDING_LABEL = "Linux Recording";
+/** Medal's pages that are now on Linux Recording */
+const MOVED_PAGES = ["/settings/recorder-settings", "/settings/quality", "/settings/audio"];
+
+/**
+ * Medal's search results (built in renderer-build.js) for Recorder Settings, Quality and Audio open Linux Recording,
+ * where those sections now are, and say they're on it.
+ */
+function searchResults(code) {
+    const page = /path:(\w+)\.path,(anchorId:null,kind:"page",parentLabels:)\[\],displayLabel:(\w+),/;
+    const row = /path:(\w+)\.path,(anchorId:\w+\.anchorId,kind:"row",parentLabels:)(\[\w+\(\w+,\1\.label\),\w+\(\w+,\w+\.label\)\])/;
+    if (!page.test(code) || !row.test(code)) return code;
+    const helpers = `var __medalLinuxSearchPath=p=>${JSON.stringify(MOVED_PAGES)}.includes(p)?${JSON.stringify(RECORDING_PATH)}:p,`
+        + `__medalLinuxOurs=p=>__medalLinuxSearchPath(p)===${JSON.stringify(RECORDING_PATH)},`
+        + `__medalLinuxSearchParents=(p,l)=>__medalLinuxOurs(p)?(l.length?[${JSON.stringify(RECORDING_LABEL)},...l.slice(1)]:p===${JSON.stringify(RECORDING_PATH)}?[]:[${JSON.stringify(RECORDING_LABEL)}]):l,`
+        + `__medalLinuxSearchLabel=(p,l)=>p===${JSON.stringify(RECORDING_PATH)}?${JSON.stringify(RECORDING_LABEL)}:l;`;
+    return helpers + code
+        .replace(page, "path:__medalLinuxSearchPath($1.path),$2__medalLinuxSearchParents($1.path,[]),displayLabel:__medalLinuxSearchLabel($1.path,$3),")
+        .replace(row, "path:__medalLinuxSearchPath($1.path),$2__medalLinuxSearchParents($1.path,$3)");
+}
+
+/** Our own settings on Linux Recording, as entries of Medal's settings search: [section, anchor, label, description, keywords] */
+const SEARCH_ROWS = [
+    ["Recorder Settings", "linux-monitor", "Monitor", "The monitor Medal records", ["screen", "display", "capture source", "record screen"]],
+    ["Recorder Settings", "linux-games", "Game detection", "Games Medal finds, and programs you add as games",
+        ["add a running program", "add game", "game not detected", "waiting for game", "Wine", "Proton", "Lutris", "Heroic", "Bottles", "Steam"]],
+    ["Quality", "linux-gpu-screen-recorder", "gpu-screen-recorder", "Bitrate, color range and audio codec",
+        ["bitrate", "quality", "constant quality", "color range", "colour range", "audio codec", "AAC", "Opus", "encoder"]],
+    ["Audio", "linux-audio-output", "Output", "What you hear, recorded in your clips", ["speakers", "headphones", "desktop audio", "game audio", "sound"]],
+    ["Audio", "linux-audio-input", "Microphone", "The microphone recorded in your clips", ["mic", "input", "voice"]],
+    ["Audio", "linux-audio-separate-tracks", "Separate Audio Tracks", "Your microphone and what you hear on tracks of their own",
+        ["tracks", "multitrack", "mute microphone"]],
+];
+const searchEntries = () => SEARCH_ROWS.map(([section, anchorId, label, description, keywords]) => ({
+    id: `${RECORDING_PATH}#${anchorId}`, path: RECORDING_PATH, anchorId, kind: "row", parentLabels: [RECORDING_LABEL, section],
+    displayLabel: label, searchableLabel: [label, ...keywords], searchableDescription: [description],
+}));
+
+/** Medal's list of search entries (renderer.min.js) gets ours first, as MedalMod adds its own */
+function searchList(code) {
+    const list = /(storageSettingsV2:\w+=!1\}=\{\}\)=>\[)/;
+    if (!list.test(code)) return code;
+    return `var __medalLinuxSearchEntries=()=>${JSON.stringify(searchEntries())};` + code.replace(list, "$1...__medalLinuxSearchEntries(),");
+}
+
+/** Lets a settings page render as just its sections (`bare`), for the Recording page */
+function barePage(code) {
+    return code.replace(/([,;]\w+)=\(\)=>\(0,(\w+)\.jsxs\)\((\w+),\{children:\[(\(0,\2\.jsx\)\(\w+,\{icon:\(0,\2\.jsx\)\(\w+,\{shape:"[\w-]+",size:64)/,
+        "$1=p=>(0,$2.jsxs)(p?.bare?$2.Fragment:$3,{children:[p?.bare?null:$4");
+}
+
+/** Capture Hotkeys as the Recording page: its title and description, then RECORDING_PAGES' sections */
+function recordingPage(code) {
+    const end = /\]\}\);export\{/;
+    const title = /title:\(0,\w+\.jsx\)\(\w+,\{id:"capture-hotkeys",defaultMessage:\[\{type:0,value:"Capture Hotkeys"\}\]\}\)/;
+    const description = /id:"capture-hotkeys-header-desc-v2",defaultMessage:\[\{type:0,value:"[^"]*"\}/;
+    const J = code.match(/\(0,(\w+)\.jsxs\)\(\w+,\{children:\[\(0,\w+\.jsx\)\(\w+,\{icon:/)?.[1];
+    const R = code.match(/\(0,(\w+)\.useState\)/)?.[1];
+    if (!J || !R || !end.test(code) || !title.test(code) || !description.test(code)) return code;
+    const imports = RECORDING_PAGES.map(p => `import("./renderer-${p}.js")`).join(",");
+    const component = `var __medalLinuxPages=()=>{const[m,setM]=${R}.useState(null);`
+        + `${R}.useEffect(()=>{Promise.all([${imports}]).then(setM,e=>console.error("[medal-linux] Could not load the recording settings",e))},[]);`
+        // a search result's row: Medal scrolls to it before the sections have loaded, so this does once they have
+        + `${R}.useEffect(()=>{if(!m)return;let t;const go=()=>{clearInterval(t);const a=decodeURIComponent(location.hash.split("#")[2]||"");if(!a)return;let n=0;`
+        + `t=setInterval(()=>{const el=document.getElementById(a);if(el||++n>60){clearInterval(t);el?.scrollIntoView({block:"start",behavior:"smooth"})}},50)};`
+        + `go();addEventListener("hashchange",go);return()=>{clearInterval(t);removeEventListener("hashchange",go)}},[m]);`
+        + `return m&&(0,${J}.jsx)(${J}.Fragment,{children:m.map((x,i)=>(0,${J}.jsx)(x.default,{bare:!0},i))})};`;
+    return component + code
+        .replace(title, 'title:"Linux Recording"')
+        .replace(description, 'id:"linux-recording-description",defaultMessage:[{type:0,value:"Your clip hotkeys, what Medal records, and its quality and audio. "}')
+        .replace(end, `,(0,${J}.jsx)(__medalLinuxPages,{})]});export{`);
+}
+
 const UI_PATCHES = {
     "chunks/renderer-RecorderModes.js": [
         ["no whole-session recording", /!\w+&&(\(0,\w+\.jsx\)\(\w+,\{value:\w+\.FULL_SESSION)/, "!1&&$1"],
     ],
     "chunks/renderer-RecorderSettings.js": [
+        ["sections only on the Recording page", barePage],
         ["only the recording mode", /(\(0,(\w+)\.jsx\)\(\w+,\{\}\)),\(0,\2\.jsx\)\(\w+,\{\}\),\(0,\2\.jsx\)\(\w+,\{\}\),\(0,\2\.jsx\)\(\w+,\{\}\)\]\}\);export\{/, "$1]});export{"],
         ["the monitor to record", recorderMonitorPage],
         ["game detection", recorderGamesPage],
     ],
-    "chunks/renderer-Quality.js": [["gpu-screen-recorder options", qualityPage]],
+    "chunks/renderer-Quality.js": [["gpu-screen-recorder options", qualityPage], ["sections only on the Recording page", barePage]],
     // pages for what the recorder can't do: webcam/keyboard overlays, auto clipping, per-game settings
     "chunks/renderer-SettingsLayout.js": [
         hideSettingsLink("Video Overlays", "video-overlays"),
@@ -642,6 +724,11 @@ const UI_PATCHES = {
         hideSettingsLink("Custom Game Settings", "custom-game-settings"),
         // its one row that works, the monitor, is on the Quality page and in the top bar's menu
         hideSettingsLink("Screen Recording", "screen-recording"),
+        // on the Recording page (Capture Hotkeys) instead
+        hideSettingsLink("Recorder Settings", "recorder-settings"),
+        hideSettingsLink("Quality", "quality"),
+        hideSettingsLink("Audio", "audio"),
+        ["Capture Hotkeys is Linux Recording", /(\{to:"\/settings\/capture-hotkeys",children:)\(0,\w+\.jsx\)\(\w+,\{id:"capture-hotkeys",defaultMessage:\[\{type:0,value:"Capture Hotkeys"\}\]\}\)/, '$1"Linux Recording"'],
     ],
     // hotkeys: only clips (no long recording, bookmarks or screenshots), everywhere Medal lists them (the settings page,
     // the top bar), and only Clip in Add Hotkey
@@ -649,7 +736,9 @@ const UI_PATCHES = {
         ["only clip hotkeys", /(=\(\)=>\{const\{value:(\w+)\}=\w+\(\w+\.Hotkeys\);return Array\.isArray\(\2\)\?)\2(:\w+\})/,
             '$1$2.filter(h=>String(h?.action).startsWith("clip"))$3'],
     ],
+    "chunks/renderer-build.js": [["search results on Linux Recording", searchResults]],
     "chunks/renderer-CaptureHotkeys.js": [
+        ["the Recording page", recordingPage],
         ["only Clip in Add Hotkey", /(,\w+=\w+\?(\w+)\.filter\(\w+=>!\w+\.has\(\w+\)\):\2)(,\w+=\w+=>\{const \w+=\w+===(\w+)\.CLIP\?)/,
             "$1.filter(x=>x===$4.CLIP)$3"],
     ],
@@ -660,11 +749,12 @@ const UI_PATCHES = {
             "$1return null;$2"],
         // voice clipping (a Windows speech model), screen recording on start / switching to game capture (it's
         // always the monitor), and sounds for bookmarks, screenshots, sessions and auto clips
+        ["our settings in search", searchList],
         ["monitor and microphone in the top bar's menu", statusMenu],
         ["hidden rows", hideIds(["voice-clipping", "screen-recording-on-app-start", "switch-to-game-recording-on-game-launch",
             "bookmark-saved", "screenshot-saved", "session-started-and-stopped", "auto-clipping-sound-alerts"])],
     ],
-    "chunks/renderer-Audio.js": [["output, microphone and separate tracks", audioPage]],
+    "chunks/renderer-Audio.js": [["output, microphone and separate tracks", audioPage], ["sections only on the Recording page", barePage]],
     // Medal reads track titles as ffprobe's "title"; ffmpeg 8 and later call a track's title "name"
     "main.min.js": [
         ["audio track titles", /(audioStreams:(\w+)\.streams\.map\((\w+)=>\3\.codec_type!=="audio"\?null:\{index:\3\.index,title:\3\.tags\?\.title)/,
@@ -724,7 +814,8 @@ function statusMenu(code) {
     const select = code.match(/handler:\w+&&\(0,(\w+)\.jsxs\)\((\w+),\{className:\w+\?"w-44":"w-32",children:\[\(0,\1\.jsxs\)\((\w+),\{value:\w+\?\w+:\w+,onValueChange:\w+,children:\[\(0,\1\.jsx\)\((\w+),\{id:\w+,"aria-label":.{0,200}?,className:"h-8 w-full",children:\(0,\1\.jsx\)\((\w+),\{className:"text-xs"/);
     const items = code.match(/\(0,\w+\.jsxs\)\((\w+),\{className:"min-w-max whitespace-nowrap",side:"bottom",sideOffset:6,align:"end",children:\[\(0,\w+\.jsx\)\((\w+),\{className:"text-xs",value:/);
     const react = code.match(/\(0,(\w+)\.useState\)\(!1\),\w+=\w+\(\),\w+=\w+==="Auto"/);
-    const waiting = /(=\(\{onOpenCaptureSource:\w+\}\)=>\{const\{activeGames:\w+,currentPlayingGame:\w+\}=\w+\(\),\{value:\w+\}=\w+\(\w+\.RecordingEnabled\),\w+=)\w+\(\)/;
+    // the waiting box, after which goes "Add a running program"; the menu gives it onClose
+    const waiting = /(=\(\{onOpenCaptureSource:\w+)(\}\)=>\{const\{activeGames:(\w+),currentPlayingGame:\w+\}=\w+\(\),\{value:\w+\}=\w+\(\w+\.RecordingEnabled\),\w+=)\w+\(\)([^;]*;return \3\.length===0\?)(\(0,\w+\.jsx\)\(\w+,\{onClick:[^{}]*?className:\w+\([^()]*\)\}\))/;
     if (!menu || !mic || mic[1] !== menu[3] || !row || !select || !items || !react || !waiting.test(code)) return code;
     const [whole, J, Source, Mic] = menu, [, , Row, Icon, Label] = row, [, , Handler, Select, Trigger, Value] = select, [, Content, Item] = items, [, R] = react;
     const x = (type, props) => `(0,${J}.jsx)(${type},${props})`;
@@ -743,11 +834,22 @@ function statusMenu(code) {
     const components = selectRow("__medalLinuxMonitor", "screen-recording-filled", "Monitor", "linuxRecorderOptions", "linuxSetRecorderOption", "monitor",
         `(o.fields.find(f=>f.key==="monitor")||{choices:[]}).choices`, true)
         + selectRow("__medalLinuxMic", "microphone-filled", "Microphone", "linuxAudioOptions", "linuxSetAudioOption", "input", "o.inputs");
+    // "Add a running program": opens Game detection on Linux Recording with its list of running programs
+    const addProgram = `var __medalLinuxAddProgram=({onClose})=>(0,${J}.jsxs)("button",{type:"button",onClick:()=>{globalThis.__medalLinuxOpenAdd=!0;`
+        + `dispatchEvent(new Event("medal-linux-add-program"));location.hash="#/settings/capture-hotkeys#linux-games";onClose?.()},`
+        + `className:"flex w-full cursor-pointer items-center gap-3 rounded-lg bg-neutral-0/4 p-3 text-left hover:bg-neutral-0/8",children:[`
+        + `${x('"span"', `{className:"flex shrink-0 items-center justify-center rounded-md bg-neutral-0/8",style:{width:32,height:32},children:${x(Icon, '{shape:"plus",size:18,className:"text-foreground-0"}')}}`)},`
+        + `(0,${J}.jsxs)("span",{className:"flex flex-col",children:[${x('"span"', '{className:"text-sm font-medium text-foreground-0",children:"Add a running program"}')},`
+        + `${x('"span"', `{className:"text-xs text-foreground-300",children:"Playing a game Medal doesn't find? Pick its program."}`)}]}),`
+        + `${x(Icon, '{shape:"chevron-right",size:18,className:"ml-auto text-foreground-300"}')}]});`;
+    const [, onClose, onOpen] = whole.match(/\{category:\w+,onClose:(\w+),onOpenCaptureSource:(\w+)\}/);
     const newMenu = whole
         .replace(new RegExp(`\\(0,${J}\\.jsx\\)\\(${Source},\\{category:\\w+,onOpenCaptureSource:\\w+\\}\\)`), x("__medalLinuxMonitor", "{}"))
-        .replace(`(0,${J}.jsx)(${Mic},{})`, x("__medalLinuxMic", "{}"));
+        .replace(`(0,${J}.jsx)(${Mic},{})`, x("__medalLinuxMic", "{}"))
+        .replace(new RegExp(`(\\(0,${J}\\.jsx\\)\\(\\w+,\\{onOpenCaptureSource:${onOpen})\\}\\)`), `$1,onClose:${onClose}})`);
     // as Medal does for café guests: the box only says it's waiting, and there's no Add Game card
-    return components + code.replace(whole, newMenu).replace(waiting, "$1!0");
+    return components + addProgram + code.replace(whole, newMenu)
+        .replace(waiting, `$1,onClose:__medalLinuxClose$2!0$4(0,${J}.jsxs)("div",{className:"flex flex-col gap-2",children:[$5,${x("__medalLinuxAddProgram", "{onClose:__medalLinuxClose}")}]})`);
 }
 
 /**
@@ -786,41 +888,60 @@ function recorderGamesPage(code) {
     const end = /(\(0,(\w+)\.jsx\)\(\w+,\{\}\))\]\}\);export\{/;
     const section = code.match(/\(0,\w+\.jsx\)\((\w+),\{header:\(0,\w+\.jsx\)\("div",\{id:\w+\.anchorId,children:\(0,\w+\.jsx\)\((\w+),\{children:/);
     const react = code.match(/\(0,(\w+)\.useMemo\)/);
+    const icon = code.match(/\(0,\w+\.jsx\)\((\w+),\{shape:"[\w-]+",size:\d+,className:/);
     const J = code.match(end)?.[2];
-    if (!J || !section || !react) return code;
-    const [, Section, Header] = section, [, R] = react;
+    if (!J || !section || !react || !icon) return code;
+    const [, Section, Header] = section, [, R] = react, [, Icon] = icon;
     const x = (type, props) => `(0,${J}.jsx)(${type},${props})`, xs = (type, props) => `(0,${J}.jsxs)(${type},${props})`;
-    const button = (primary = false) => `"cursor-pointer rounded-md px-3 py-1.5 text-sm disabled:opacity-50 `
-        + (primary ? `bg-brand-primary-500 font-medium text-neutral-1000 hover:opacity-85"` : `border border-stroke-0/16 hover:border-stroke-0/32"`);
+    const i = (shape, size, cls = "") => x(Icon, `{shape:"${shape}",size:${size},className:"shrink-0 ${cls}"}`);
+    // a button with an icon; primary is Medal's green
+    const button = (onClick, shape, label, { primary = false, disabled = "!1" } = {}) => xs('"button"', `{type:"button",onClick:${onClick},disabled:${disabled},`
+        + `className:"flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1.5 text-sm disabled:cursor-default disabled:opacity-50 `
+        + (primary ? `bg-brand-primary-500 font-medium text-neutral-1000 hover:opacity-85"` : `border border-stroke-0/16 hover:border-stroke-0/32"`)
+        + `,children:[${i(shape, 16)},${label}]}`);
+    // a game's icon from Medal, or a gamepad
+    const art = `(src,s,shape)=>src?${x('"img"', '{src,alt:"",className:"shrink-0 rounded-md object-cover",style:{width:s,height:s}}')}`
+        + `:${x('"span"', `{className:"flex shrink-0 items-center justify-center rounded-md bg-neutral-0/8",style:{width:s,height:s},children:${x(Icon, '{shape:shape||"game-filled",size:Math.round(s/2),className:"text-foreground-300"}')}}`)}`;
     const component = `var __medalLinuxGamesSection=()=>{const[o,setO]=${R}.useState(null),[progs,setProgs]=${R}.useState(null),[pick,setPick]=${R}.useState(null),`
         + `[name,setName]=${R}.useState(""),[msg,setMsg]=${R}.useState(null),[busy,setBusy]=${R}.useState(!1);`
-        + `const ask=(m,p)=>MedalIPC.sendRecorderWSRequest(m,p||{});`
-        + `${R}.useEffect(()=>{const load=()=>ask("linuxGameDetection").then(r=>r&&setO(r));load();const t=setInterval(load,5000);return()=>clearInterval(t)},[]);`
-        + `if(!o)return null;`
+        + `const ask=(m,p)=>MedalIPC.sendRecorderWSRequest(m,p||{}),art=${art};`
         + `const open=()=>{setMsg(null);setPick(null);setProgs([]);ask("linuxRunningPrograms").then(r=>setProgs(r||[]))};`
+        + `${R}.useEffect(()=>{const load=()=>ask("linuxGameDetection").then(r=>r&&setO(r));load();const t=setInterval(load,5000);`
+        // the top bar menu's "Add a running program" opens the list
+        + `const add=()=>{globalThis.__medalLinuxOpenAdd=!1;open()};if(globalThis.__medalLinuxOpenAdd)add();addEventListener("medal-linux-add-program",add);`
+        + `return()=>{clearInterval(t);removeEventListener("medal-linux-add-program",add)}},[]);`
+        + `if(!o)return null;`
         + `const choose=p=>{setPick(p);setName(p.words);setMsg(null)};`
         + `const add=()=>{setBusy(!0);ask("linuxAddGameProgram",{program:pick.program??pick.name,name}).then(r=>{setBusy(!1);if(!r)return;setO(r);`
-        + `if(r.added){setMsg("Clips recorded while "+r.added.program+" runs now go under "+r.added.categoryName+".");setProgs(null);setPick(null)}`
-        + `else setMsg("Medal has no game called \\""+name+"\\". Try its name as Medal shows it; until then its clips go under Screen Recording.")})};`
+        + `if(r.added){setMsg({ok:!0,text:"Clips recorded while "+r.added.program+" runs now go under "+r.added.categoryName+"."});setProgs(null);setPick(null)}`
+        + `else setMsg({ok:!1,text:"Medal has no game called \\""+name+"\\". Try its name as Medal shows it; until then its clips go under Screen Recording."})})};`
         + `const remove=g=>ask("linuxRemoveGameProgram",{program:g.program}).then(r=>r&&setO(r));`
-        + `const playing=o.playing?"Playing now: "+o.playing.categoryName+(o.playing.experience?" ("+o.playing.experience+")":""):"No game running right now. Clips go under Screen Recording.";`
+        + `const card=${xs('"div"', `{className:"flex items-center gap-3 rounded-lg bg-neutral-0/4 p-3",children:[`
+            + `o.playing?art(o.playing.icon,48):art(null,48,"screen-recording-filled"),`
+            + `${xs('"div"', `{className:"flex min-w-0 flex-col",children:[`
+                + `${x('"span"', '{className:"text-xs text-foreground-300",children:o.playing?"Playing now":"No game running"}')},`
+                + `${x('"span"', '{className:"truncate text-base font-medium text-foreground-0",children:o.playing?o.playing.categoryName+(o.playing.experience?" · "+o.playing.experience:""):"Clips go under Screen Recording"}')}]}`)},`
+            + `o.playing?${xs('"span"', `{className:"ml-auto flex items-center gap-1 text-xs text-success-500",children:[${i("check-circle-filled", 16)},"Detected"]}`)}:null]}`)};`
         + `const list=progs&&${xs('"div"', `{className:"flex max-h-72 flex-col gap-1 overflow-y-auto rounded-lg border border-stroke-0/16 p-2",children:[`
-            + `progs.length?null:${x('"span"', '{className:"p-2 text-sm text-foreground-300",children:"Looking for running programs..."}')},`
-            + `...progs.map(p=>${x('"button"', '{type:"button",onClick:()=>choose(p),className:"cursor-pointer rounded-md px-2 py-1.5 text-left text-sm hover:bg-neutral-0/8",children:p.label},p.name')})]}`)};`
-        + `const form=pick&&${xs('"div"', `{className:"flex flex-col gap-2 rounded-lg border border-stroke-0/16 p-3",children:[`
-            + `${x('"span"', '{className:"text-sm",children:"Program: "+pick.label}')},`
+            + `progs.length?null:${xs('"span"', `{className:"flex items-center gap-2 p-2 text-sm text-foreground-300",children:[${i("search", 16)},"Looking for running programs..."]}`)},`
+            + `...progs.map(p=>${xs('"button"', `{type:"button",onClick:()=>choose(p),className:"group flex cursor-pointer items-center gap-3 rounded-md px-2 py-1.5 text-left text-sm hover:bg-neutral-0/8",children:[`
+                + `art(null,28,"controls-play"),${x('"span"', '{className:"min-w-0 flex-1 truncate",children:p.label}')},${i("chevron-right", 16, "text-foreground-300")}]},p.name`)})]}`)};`
+        + `const form=pick&&${xs('"div"', `{className:"flex flex-col gap-3 rounded-lg border border-stroke-0/16 p-3",children:[`
+            + `${xs('"div"', `{className:"flex items-center gap-3",children:[art(null,28,"controls-play"),${xs('"span"', '{className:"flex min-w-0 flex-col",children:[' + x('"span"', '{className:"text-xs text-foreground-300",children:"Program"}') + ',' + x('"span"', '{className:"truncate text-sm",children:pick.label}') + ']}')}]}`)},`
             + `${x('"label"', '{className:"text-sm text-foreground-300",htmlFor:"linux-game-name",children:"The game, as Medal names it:"}')},`
             + `${x('"input"', '{id:"linux-game-name",value:name,onChange:e=>setName(e.target.value),onKeyDown:e=>e.key==="Enter"&&name.trim()&&add(),className:"w-80 rounded-md border border-stroke-0/16 bg-transparent px-2 py-1.5 text-sm"}')},`
-            + `${xs('"div"', `{className:"flex gap-2",children:[${x('"button"', `{type:"button",disabled:busy||!name.trim(),onClick:add,className:${button(true)},children:busy?"Looking...":"Find in Medal"}`)},`
-                + `${x('"button"', `{type:"button",onClick:()=>setPick(null),className:${button()},children:"Back"}`)}]}`)}]}`)};`
+            + `${xs('"div"', `{className:"flex gap-2",children:[${button("add", "search", 'busy?"Looking...":"Find in Medal"', { primary: true, disabled: "busy||!name.trim()" })},`
+                + `${button("()=>setPick(null)", "arrow-left", '"Back"')}]}`)}]}`)};`
         + `return ${x(Section, `{header:${x('"div"', `{id:"linux-games",children:${x(Header, '{children:"Game detection"}')}}`)},children:${xs('"div"', `{className:"flex flex-col gap-3",children:[`
             + `${x('"span"', '{className:"text-sm text-foreground-300",children:"Medal finds Steam games, Roblox (Sober) and Fortnite by itself. For another game, start it, then add its program here. Clips of anything Medal doesn\'t know go under Screen Recording."}')},`
-            + `${x('"span"', '{className:"text-sm",children:playing}')},`
-            + `o.games.length?${x('"div"', `{className:"flex flex-col gap-1",children:o.games.map(g=>${xs('"div"', `{className:"flex items-center justify-between gap-3 rounded-md bg-neutral-0/4 px-3 py-2 text-sm",children:[`
-                + `${x('"span"', '{children:g.program+"  →  "+g.categoryName}')},${x('"button"', `{type:"button",onClick:()=>remove(g),className:${button()},children:"Remove"}`)}]},g.program`)})}`)}:null,`
-            + `progs===null?${x('"div"', `{children:${x('"button"', `{type:"button",onClick:open,className:${button()},children:"Add a running program"}`)}}`)}:`
-            + `(pick?form:${xs('"div"', `{className:"flex flex-col gap-2",children:[list,${x('"div"', `{className:"flex gap-2",children:[${x('"button"', `{type:"button",onClick:open,className:${button()},children:"Refresh"}`)},${x('"button"', `{type:"button",onClick:()=>setProgs(null),className:${button()},children:"Cancel"}`)}]}`)}]}`)}),`
-            + `msg&&${x('"span"', '{className:"text-sm text-foreground-300",children:msg}')}]}`)}}`)}};`;
+            + `card,`
+            + `o.games.length?${xs('"div"', `{className:"flex flex-col gap-1",children:[${x('"span"', '{className:"text-xs font-medium text-foreground-300",children:"Your games"}')},...o.games.map(g=>${xs('"div"', `{className:"flex items-center gap-3 rounded-lg bg-neutral-0/4 px-3 py-2",children:[`
+                + `art(g.icon,32),${xs('"div"', `{className:"flex min-w-0 flex-1 flex-col",children:[${x('"span"', '{className:"truncate text-sm font-medium text-foreground-0",children:g.categoryName}')},`
+                    + `${x('"span"', '{className:"truncate text-xs text-foreground-300",children:g.program}')}]}`)},`
+                + `${x('"button"', `{type:"button",onClick:()=>remove(g),"aria-label":"Remove "+g.categoryName,title:"Remove",className:"flex cursor-pointer items-center justify-center rounded-md p-1.5 text-foreground-300 hover:bg-neutral-0/8 hover:text-foreground-0",children:${i("trash", 18)}}`)}]},g.program`)})]}`)}:null,`
+            + `progs===null?${x('"div"', `{children:${button("open", "plus", '"Add a running program"')}}`)}:`
+            + `(pick?form:${xs('"div"', `{className:"flex flex-col gap-2",children:[list,${xs('"div"', `{className:"flex gap-2",children:[${button("open", "refresh", '"Refresh"')},${button("()=>setProgs(null)", "close", '"Cancel"')}]}`)}]}`)}),`
+            + `msg&&${xs('"span"', `{className:"flex items-center gap-2 text-sm "+(msg.ok?"text-foreground-0":"text-foreground-300"),children:[msg.ok?${i("check-circle-filled", 16, "text-success-500")}:${i("info", 16)},msg.text]}`)}]}`)}}`)}};`;
     return component + code.replace(end, `$1,(0,$2.jsx)(__medalLinuxGamesSection,{})]});export{`);
 }
 
@@ -836,7 +957,7 @@ function qualityPage(code) {
     // the monitor is on Recorder Settings (recorderMonitorPage)
     const component = `var __medalLinuxGsr=()=>{const[o,setO]=${R}.useState(null);${R}.useEffect(()=>{MedalIPC.sendRecorderWSRequest("linuxRecorderOptions",{}).then(r=>r&&setO(r))},[]);`
         + `if(!o)return null;const change=(k,v)=>{setO({...o,values:{...o.values,[k]:v}});MedalIPC.sendRecorderWSRequest("linuxSetRecorderOption",{key:k,value:v}).then(r=>r&&setO(r))};`
-        + `return(0,${J}.jsxs)("div",{className:"flex flex-col gap-3",children:[(0,${J}.jsx)("div",{className:"text-sm font-medium",children:"gpu-screen-recorder"}),`
+        + `return(0,${J}.jsxs)("div",{id:"linux-gpu-screen-recorder",className:"flex flex-col gap-3",children:[(0,${J}.jsx)("div",{className:"text-sm font-medium",children:"gpu-screen-recorder"}),`
         + `(0,${J}.jsx)("div",{className:"flex flex-wrap gap-4",children:o.fields.filter(f=>f.key!=="monitor").map(f=>(0,${J}.jsx)(${Select},{label:(0,${J}.jsx)(${Label},{children:f.label}),value:o.values[f.key],onChange:v=>change(f.key,v),className:"w-60",`
         + `children:f.choices.map(c=>(0,${J}.jsx)(${Option},{value:c.value,children:c.label},c.value))},f.key))})]})};`;
     return component + code.replace(row, `children:[(0,$1.jsx)($2,{}),(0,$1.jsx)($3,{})]}),(0,$1.jsx)(__medalLinuxGsr,{})]})`);
@@ -1502,8 +1623,11 @@ function install() {
 
     // Programs you add on Recorder Settings (Game detection): one you pick from the running programs, matched to one
     // of Medal's games by a name (the program's, or one you type) the way Medal matches imported clips.
-    const detectionState = () => ({ games: options.games ?? [], playing: game ? { categoryName: game.categoryName,
-        experience: game.roblox?.name ?? null, processName: game.processName ?? null } : null });
+    // each game with its icon from Medal, for the page
+    const gameIcon = id => { const c = id && globalThis[GAME_INFO]?.(id); return c?.icon || c?.categoryThumbnail || null; };
+    const detectionState = () => ({ games: (options.games ?? []).map(g => ({ ...g, icon: gameIcon(g.categoryId) })),
+        playing: game ? { categoryName: game.categoryName, icon: gameIcon(game.categoryId),
+            experience: game.roblox?.name ?? null, processName: game.processName ?? null } : null });
     function runningPrograms() {
         try { return pickablePrograms(scanProcs(), process.pid); } catch { return []; }
     }
@@ -1620,7 +1744,7 @@ function install() {
 }
 
 module.exports = {
-    HOOK, PATCHES, hideIds, recorderGamesPage, programName, flatpakApp, programWords, programGames, pickablePrograms, robloxPlace, KNOWN_GAMES, winePath, gameFolderNames, sameGame, wineGames, libraryTitles, libraryInstalls, bottlesPrograms, WINE_HELPERS, monitorField, recorderMonitorPage, statusMenu, otherRecorders, otherRecordersText, exposeGameLookup, robloxSubgame, vdfValues, steamAppId, UI_PATCHES, GSR_FIELDS, patchRecorder, qualityPage, applySettings, hotkeys, clipLength, accelerator,
+    HOOK, PATCHES, hideIds, barePage, recordingPage, RECORDING_PAGES, searchResults, searchList, searchEntries, SEARCH_ROWS, recorderGamesPage, programName, flatpakApp, programWords, programGames, pickablePrograms, robloxPlace, KNOWN_GAMES, winePath, gameFolderNames, sameGame, wineGames, libraryTitles, libraryInstalls, bottlesPrograms, WINE_HELPERS, monitorField, recorderMonitorPage, statusMenu, otherRecorders, otherRecordersText, exposeGameLookup, robloxSubgame, vdfValues, steamAppId, UI_PATCHES, GSR_FIELDS, patchRecorder, qualityPage, applySettings, hotkeys, clipLength, accelerator,
     keyName, heldModifiers, gsrOptions, gsrArgs, audioDevices, audioOptions, audioTracks, titleTracksArgs, TRACK_TITLES, audioPage, monitors, activeDisplays, captureTarget, medalResolution, medalDefaults,
     medalCodecs, install,
 };
