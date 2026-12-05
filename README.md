@@ -128,8 +128,10 @@ MedalMod comes from MedalMod's latest GitHub release, which is built from its `m
   - medaltv-linux's own updates, against the `SHA256SUMS` that [GitHub Actions](.github/workflows/release.yml) adds to
     each release after the [tests](.github/workflows/test.yml) pass
 
-  MedalMod comes from [its latest release](https://github.com/Dave-Swagten/MedalMod/releases/latest), built from
-  its source by GitHub Actions, and Medal's clip sound is read from Medal's Windows recorder on `cdn.medal.tv`.
+  - MedalMod, from [its latest release](https://github.com/Dave-Swagten/MedalMod/releases/latest), against the
+    `SHA256SUMS` its GitHub Actions build adds
+
+  Medal's clip sound is read from Medal's Windows recorder on `cdn.medal.tv`.
 - **Nothing of Medal's is in this repo.** It's built on your PC from Medal's own download: Medal's app code runs on
   Linux Electron, with [loader.js](loader.js), [recorder.js](recorder.js) and [portal.js](portal.js) swapped in for
   the Windows-only parts.

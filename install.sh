@@ -117,7 +117,7 @@ download() { # url dest: kept in the cache; an interrupted download stays .part 
     mv "$2.part" "$2"
 }
 # Every download is checked against the checksum its publisher gives: Medal's update feed, Electron's SHASUMS256.txt,
-# npm's integrity, and this repo's SHA256SUMS (made by GitHub Actions for each release)
+# npm's integrity, and this repo's and MedalMod's SHA256SUMS (made by GitHub Actions for each release)
 checksum_ok() { # file sha256
     [ -n "$2" ] && [ "$(sha256sum "$1" | cut -d' ' -f1)" = "$2" ]
 }
@@ -241,7 +241,9 @@ rm -rf "$unpacked"/lib/binding/*-win32-* "$unpacked/lib/sqlite3.exe"
 
 if [ -n "$mm_tag" ]; then
     mm_zip=$CACHE/medalmod-$mm_tag.zip
-    download "https://github.com/$MEDALMOD_REPO/releases/download/$mm_tag/$MEDALMOD_ASSET" "$mm_zip"
+    mm_url=https://github.com/$MEDALMOD_REPO/releases/download/$mm_tag
+    download "$mm_url/$MEDALMOD_ASSET" "$mm_zip"
+    verify "$mm_zip" "$(curl -fsSL "$mm_url/SHA256SUMS" | sed -nE "s/^([0-9a-f]{64}) [ *]$MEDALMOD_ASSET$/\1/p")" "MedalMod $mm_tag"
     unzip -q "$mm_zip" -d "$new/resources/medalmod"
     [ -f "$new/resources/medalmod/main.js" ] || { echo "$MEDALMOD_ASSET has no main.js" >&2; exit 1; }
 fi
