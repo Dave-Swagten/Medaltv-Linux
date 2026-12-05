@@ -177,7 +177,10 @@ function winePath(argv0, prefix) {
     if (!m || /^windows[\\/]/i.test(m[2])) return null;
     const rest = m[2].split(/[\\/]+/).join("/");
     if (m[1].toUpperCase() === "Z") return `/${rest}`;
-    return prefix ? `${prefix.replace(/\/+$/, "")}/dosdevices/${m[1].toLowerCase()}:/${rest}` : null;
+    if (!prefix) return null;
+    // C: is the prefix's drive_c (where launchers like Bottles say their programs are); other drives are links
+    const root = prefix.replace(/\/+$/, "");
+    return m[1].toUpperCase() === "C" ? `${root}/drive_c/${rest}` : `${root}/dosdevices/${m[1].toLowerCase()}:/${rest}`;
 }
 
 // Windows programs that come with games or their launchers rather than being the game
@@ -243,6 +246,39 @@ function wineGames(procs, library = { heroic: new Map(), installs: [] }, steamGa
             names: title ? [title] : gameFolderNames(p.exe), strict: !title, processName: p.name });
     }
     return [...out.values()];
+}
+
+/**
+ * The programs added to a Bottles bottle, from its bottle.yml: { dir, title } each, dir being the folder of its .exe
+ * (the bottle's drive_c for C:\ paths). Only External_Programs' name and path are read, so no YAML parser is needed.
+ */
+function bottlesPrograms(yml, bottleDir) {
+    const out = [];
+    const lines = String(yml).split(/\r?\n/);
+    const start = lines.findIndex(l => /^External_Programs:\s*$/.test(l));
+    if (start < 0) return out;
+    const scalar = v => {
+        v = v.trim();
+        if (/^'.*'$/.test(v)) return v.slice(1, -1).replace(/''/g, "'");
+        if (/^".*"$/.test(v)) { try { return JSON.parse(v); } catch { return v.slice(1, -1); } }
+        return v;
+    };
+    let entry = null;
+    const flush = () => {
+        if (!entry?.name || !entry.path) return;
+        const w = entry.path.match(/^([A-Za-z]):[\\/](.*)$/);
+        const file = !w ? entry.path : w[1].toUpperCase() === "C" ? `${bottleDir}/drive_c/${w[2].split(/[\\/]+/).join("/")}` : null;
+        if (file?.startsWith("/")) out.push({ dir: file.replace(/\/[^/]*$/, ""), title: entry.name });
+    };
+    for (const line of lines.slice(start + 1)) {
+        if (/^\S/.test(line)) break; // the next top-level key
+        const m = line.match(/^(\s+)([\w-]+):\s*(.*)$/);
+        if (!m) continue;
+        if (!m[3]) { flush(); entry = {}; continue; } // a program's id
+        if (entry && (m[2] === "name" || m[2] === "path")) entry[m[2]] = scalar(m[3]);
+    }
+    flush();
+    return out;
 }
 
 /** Titles of a parsed launcher library file, by app id: any object with an app name or id and a title, at any depth */
@@ -1321,7 +1357,7 @@ function install() {
         }
         return out;
     }
-    // the games Heroic, Lutris and Faugus have installed, to name the Wine games they start; read again every minute
+    // the games Heroic, Lutris, Faugus and Bottles have installed, to name the Wine games they start; read again every minute
     let library = null, libraryAt = 0;
     function launcherLibrary() {
         if (library && Date.now() - libraryAt < 60000) return library;
@@ -1338,6 +1374,19 @@ function install() {
         }
         for (const root of [path.join(home, ".config", "faugus-launcher"), path.join(home, ".var", "app", "io.github.Faugus.faugus-launcher", "config", "faugus-launcher")])
             libraryInstalls(json(path.join(root, "games.json")) ?? [], new Map(), installs);
+        // Bottles: each bottle's programs, in its folder or, for a bottle kept elsewhere, where its placeholder.yml says
+        for (const root of [path.join(home, ".local", "share", "bottles", "bottles"), path.join(home, ".var", "app", "com.usebottles.bottles", "data", "bottles", "bottles")]) {
+            let bottles = [];
+            try { bottles = fs.readdirSync(root); } catch { continue; }
+            for (const name of bottles) {
+                let dir = path.join(root, name);
+                try {
+                    const placeholder = fs.readFileSync(path.join(dir, "placeholder.yml"), "utf8").match(/^Path:\s*['"]?(.+?)['"]?\s*$/m)?.[1];
+                    if (placeholder) dir = placeholder;
+                } catch {}
+                try { installs.push(...bottlesPrograms(fs.readFileSync(path.join(dir, "bottle.yml"), "utf8"), dir)); } catch {}
+            }
+        }
         for (const db of [path.join(home, ".local", "share", "lutris", "pga.db"), path.join(home, ".var", "app", "net.lutris.Lutris", "data", "lutris", "pga.db")]) {
             if (!fs.existsSync(db)) continue;
             try {
@@ -1571,7 +1620,7 @@ function install() {
 }
 
 module.exports = {
-    HOOK, PATCHES, hideIds, recorderGamesPage, programName, flatpakApp, programWords, programGames, pickablePrograms, robloxPlace, KNOWN_GAMES, winePath, gameFolderNames, sameGame, wineGames, libraryTitles, libraryInstalls, WINE_HELPERS, monitorField, recorderMonitorPage, statusMenu, otherRecorders, otherRecordersText, exposeGameLookup, robloxSubgame, vdfValues, steamAppId, UI_PATCHES, GSR_FIELDS, patchRecorder, qualityPage, applySettings, hotkeys, clipLength, accelerator,
+    HOOK, PATCHES, hideIds, recorderGamesPage, programName, flatpakApp, programWords, programGames, pickablePrograms, robloxPlace, KNOWN_GAMES, winePath, gameFolderNames, sameGame, wineGames, libraryTitles, libraryInstalls, bottlesPrograms, WINE_HELPERS, monitorField, recorderMonitorPage, statusMenu, otherRecorders, otherRecordersText, exposeGameLookup, robloxSubgame, vdfValues, steamAppId, UI_PATCHES, GSR_FIELDS, patchRecorder, qualityPage, applySettings, hotkeys, clipLength, accelerator,
     keyName, heldModifiers, gsrOptions, gsrArgs, audioDevices, audioOptions, audioTracks, titleTracksArgs, TRACK_TITLES, audioPage, monitors, activeDisplays, captureTarget, medalResolution, medalDefaults,
     medalCodecs, install,
 };

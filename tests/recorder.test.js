@@ -310,7 +310,8 @@ test("exposeGameLookup also exposes the game Medal found", () => {
 
 test("winePath turns a Wine program's argv[0] into its Linux path, and leaves out Wine's own", () => {
     assert.equal(r.winePath("Z:\\mnt\\ssd2\\Games\\Hades\\x64\\Hades.exe"), "/mnt/ssd2/Games/Hades/x64/Hades.exe");
-    assert.equal(r.winePath("C:\\Games\\Hades.exe", "/home/u/pfx/"), "/home/u/pfx/dosdevices/c:/Games/Hades.exe");
+    assert.equal(r.winePath("C:\\Games\\Hades.exe", "/home/u/pfx/"), "/home/u/pfx/drive_c/Games/Hades.exe");
+    assert.equal(r.winePath("D:\\Games\\Hades.exe", "/home/u/pfx"), "/home/u/pfx/dosdevices/d:/Games/Hades.exe");
     assert.equal(r.winePath("C:\\Games\\Hades.exe"), null);
     assert.equal(r.winePath("C:\\windows\\system32\\services.exe", "/home/u/pfx"), null);
     assert.equal(r.winePath("/usr/bin/heroic"), null);
@@ -368,4 +369,35 @@ test("wineGames finds a game added to Steam as a non-Steam game, which Steam has
     const procs = [{ name: "Hades", exe: "/mnt/g/Games/Hades/x64/Hades.exe", steamAppId: "3214567890" }];
     assert.deepEqual(r.wineGames(procs).length, 0);
     assert.deepEqual(r.wineGames(procs, undefined, () => false).map(g => g.name), ["Hades"]);
+});
+
+test("bottlesPrograms reads the programs added to a bottle, Windows and Linux paths alike", () => {
+    const yml = [
+        "Arch: win64",
+        "External_Programs:",
+        "  3f2b9c1e-0000-4000-8000-000000000001:",
+        "    arguments: ''",
+        "    executable: witcher3.exe",
+        "    folder: /home/u/.local/share/bottles/bottles/Games/drive_c/GOG Games/The Witcher 3/bin/x64",
+        "    id: 3f2b9c1e-0000-4000-8000-000000000001",
+        "    name: The Witcher 3",
+        "    path: C:\\GOG Games\\The Witcher 3\\bin\\x64\\witcher3.exe",
+        "  3f2b9c1e-0000-4000-8000-000000000002:",
+        "    name: 'Hades'' Game'",
+        "    path: /mnt/g/Games/Hades/x64/Hades.exe",
+        "  3f2b9c1e-0000-4000-8000-000000000003:",
+        "    name: On D",
+        "    path: D:\\x.exe",
+        "Name: Games",
+        "Path: Games",
+    ].join("\n");
+    assert.deepEqual(r.bottlesPrograms(yml, "/home/u/.local/share/bottles/bottles/Games"), [
+        { dir: "/home/u/.local/share/bottles/bottles/Games/drive_c/GOG Games/The Witcher 3/bin/x64", title: "The Witcher 3" },
+        { dir: "/mnt/g/Games/Hades/x64", title: "Hades' Game" },
+    ]);
+    assert.deepEqual(r.bottlesPrograms("Name: x\nExternal_Programs: {}\n", "/b"), []);
+    // a game run in that bottle is named after the program
+    const exe = r.winePath("C:\\GOG Games\\The Witcher 3\\bin\\x64\\witcher3.exe", "/home/u/.local/share/bottles/bottles/Games");
+    const library = { heroic: new Map(), installs: r.bottlesPrograms(yml, "/home/u/.local/share/bottles/bottles/Games") };
+    assert.deepEqual(r.wineGames([{ name: "witcher3", exe }], library).map(g => g.name), ["The Witcher 3"]);
 });
