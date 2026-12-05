@@ -166,6 +166,110 @@ function pickablePrograms(procs, medalPid) {
     return [...seen.values()].sort((a, b) => a.label.localeCompare(b.label));
 }
 
+// --- games run through Wine or Proton outside Steam: Heroic, Lutris, Faugus, Epic's own launcher, plain wine ---
+
+/**
+ * The Linux path of a Windows program a Wine process runs, from its argv[0] (Z:\games\x.exe, or C:\... inside its
+ * prefix), or null for anything else. Wine's own programs (C:\windows\...) are null too.
+ */
+function winePath(argv0, prefix) {
+    const m = String(argv0 || "").match(/^([A-Za-z]):[\\/](.*\.exe)$/i);
+    if (!m || /^windows[\\/]/i.test(m[2])) return null;
+    const rest = m[2].split(/[\\/]+/).join("/");
+    if (m[1].toUpperCase() === "Z") return `/${rest}`;
+    return prefix ? `${prefix.replace(/\/+$/, "")}/dosdevices/${m[1].toLowerCase()}:/${rest}` : null;
+}
+
+// Windows programs that come with games or their launchers rather than being the game
+const WINE_HELPERS = new RegExp("^(" + [
+    "steam", "explorer", "services", "winedevice", "plugplay", "svchost", "rpcss", "tabtip", "wineboot", "winemenubuilder", "conhost", "start",
+    "cmd", "rundll32", "regedit", "msiexec", "dxsetup", "vc_?redist.*", "unins\\d*", "setup.*", "install.*", "update.*", "patcher",
+    "EpicGamesLauncher", "EpicWebHelper", "EpicOnlineServices.*", "CrashReportClient", "UnityCrashHandler(32|64)?", "UE4PrereqSetup.*",
+    ".*Bootstrapper", ".*Launcher.*", ".*Updater", "EasyAntiCheat.*", "EAC.*", "BEService.*", "BattlEye.*", ".*_BE", "GalaxyClient.*",
+    "GOG Galaxy.*", "Battle\\.net.*", "Agent", "EADesktop", "EABackgroundService", "EAConnect.*", "Origin.*", "UbisoftConnect", "upc",
+    "uplay.*", "RockstarService", "SocialClub.*", "REDprelauncher", "QtWebEngineProcess", "CefSharp.*", "crashpad_handler", "dotnet.*",
+].join("|") + ")$", "i");
+
+/** Folders that hold games rather than being one (game folders are named after the game; these never are) */
+const GAME_ROOTS = /^(|home|mnt|media|run|opt|usr|var|srv|games?|epic games|gog games|gog galaxy|heroic|lutris|faugus|bottles|steamlibrary|steamapps|common|drive_c|program files( \(x86\))?|users|appdata|local|roaming|\.local|share|prefixes|pfx|compatdata|dosdevices)$/i;
+/** Folders inside a game that say nothing about which game it is */
+const GAME_PARTS = /^(bin(aries)?(32|64)?|win(32|64)|x(64|86)|x86_64|amd64|retail|shipping|release|client|game|data|build|exe|launcher|[a-z]:)$/i;
+
+/** Names a Windows game may go by, from the folders around its program, nearest first, then the program itself */
+function gameFolderNames(exe) {
+    const parts = String(exe).split("/").filter(Boolean);
+    const program = parts.pop() ?? "";
+    const names = [];
+    for (let i = parts.length - 1; i >= 0 && names.length < 3; i--) {
+        if (GAME_ROOTS.test(parts[i])) break;
+        // Unreal games keep their files in <codename>Game, inside the folder named after the game
+        if (GAME_PARTS.test(parts[i]) || /^\S{3,}Game$/.test(parts[i])) continue;
+        const name = parts[i];
+        if (!names.some(n => sameGame(n, name))) names.push(name);
+    }
+    const words = programWords(program.replace(/\.exe$/i, ""));
+    if (words && !names.some(n => sameGame(n, words))) names.push(words);
+    return names;
+}
+
+/** Whether two game names are the same game: equal but for case, spaces and punctuation */
+function sameGame(a, b) {
+    const n = s => String(s ?? "").normalize("NFKD").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+    return !!n(a) && n(a) === n(b);
+}
+
+/** The game a title, from a launcher's library, for a Wine program: { title } or null */
+function launcherTitle(p, library) {
+    if (p.heroicApp && library.heroic.has(p.heroicApp)) return library.heroic.get(p.heroicApp);
+    let best = null;
+    for (const { dir, title } of library.installs)
+        if (dir && p.exe.startsWith(dir.replace(/\/+$/, "") + "/") && (!best || dir.length > best.dir.length)) best = { dir, title };
+    return best?.title ?? null;
+}
+
+/**
+ * Wine games among processes ({ name, exe, heroicApp, steamAppId }): each program run through Wine that isn't Wine's,
+ * a helper or launcher, or a Steam game (found by its app id already; steamGame(id) says whether Steam has one). Named from its launcher's library when there's
+ * one (matched with Medal's game search), else from its folders (matched only to a Medal game of exactly that name).
+ */
+function wineGames(procs, library = { heroic: new Map(), installs: [] }, steamGame = () => true) {
+    const out = new Map();
+    for (const p of procs) {
+        // a game added to Steam as a non-Steam game has an app id Steam has no game for: found here, not by its id
+        if (!p.exe || (p.steamAppId && steamGame(p.steamAppId)) || WINE_HELPERS.test(p.name) || out.has(`wine:${p.exe}`)) continue;
+        if (KNOWN_GAMES.some(k => k.test(p))) continue;
+        const title = launcherTitle(p, library);
+        out.set(`wine:${p.exe}`, { key: `wine:${p.exe}`, name: title ?? gameFolderNames(p.exe)[0] ?? p.name,
+            names: title ? [title] : gameFolderNames(p.exe), strict: !title, processName: p.name });
+    }
+    return [...out.values()];
+}
+
+/** Titles of a parsed launcher library file, by app id: any object with an app name or id and a title, at any depth */
+function libraryTitles(json, out = new Map()) {
+    if (Array.isArray(json)) json.forEach(v => libraryTitles(v, out));
+    else if (json && typeof json === "object") {
+        const id = json.app_name ?? json.appName ?? json.id, title = json.title;
+        if (typeof id === "string" && typeof title === "string" && title) out.set(id, title);
+        Object.values(json).forEach(v => libraryTitles(v, out));
+    }
+    return out;
+}
+
+/** Install folders of a parsed launcher library file: { dir, title } for objects with an install path and a title */
+function libraryInstalls(json, titles, out = []) {
+    if (Array.isArray(json)) json.forEach(v => libraryInstalls(v, titles, out));
+    else if (json && typeof json === "object") {
+        const dir = json.install_path ?? json.path ?? json.install?.install_path ?? json.folder;
+        const id = json.app_name ?? json.appName ?? json.id;
+        const title = json.title ?? titles.get(id);
+        if (typeof dir === "string" && dir.startsWith("/") && typeof title === "string" && title)
+            out.push({ dir: /\.exe$/i.test(dir) ? dir.replace(/\/[^/]*$/, "") : dir, title });
+        Object.values(json).forEach(v => libraryInstalls(v, titles, out));
+    }
+    return out;
+}
+
 /**
  * The Roblox experience being played, from a Roblox client log (Sober's): the last one joined ({ placeId,
  * universeId }; the universe may be missing), or null after leaving. A disconnect right after a join is the old
@@ -1172,11 +1276,15 @@ function install() {
         }
         return [...libs];
     };
+    const steamNames = new Map(); // app id → name, or null for none (a non-Steam game added to Steam)
     const steamName = appId => {
+        if (steamNames.has(appId)) return steamNames.get(appId);
+        let name = null;
         for (const lib of steamLibraries()) {
-            try { return vdfValues(fs.readFileSync(path.join(lib, "steamapps", `appmanifest_${appId}.acf`), "utf8"), "name")[0] ?? null; } catch {}
+            try { name = vdfValues(fs.readFileSync(path.join(lib, "steamapps", `appmanifest_${appId}.acf`), "utf8"), "name")[0] ?? null; break; } catch {}
         }
-        return null;
+        if (name || steamNames.size < 500) steamNames.set(appId, name);
+        return name;
     };
     /** Running processes as game detection and the picker want them: program name, Flatpak app, Steam app id, window */
     function scanProcs() {
@@ -1196,8 +1304,10 @@ function install() {
             const argv = cmdline.split("\0");
             let tty = false;
             try { tty = /^\/dev\/(pts\/|tty)/.test(fs.readlinkSync(`/proc/${pid}/fd/0`)); } catch {}
+            const env = name => environ.match(new RegExp(`(?:^|\0)${name}=([^\0]*)`))?.[1] || null;
             out.push({ pid: Number(pid), comm, name: programName(argv[0], comm), flatpak: flatpakApp(cgroup), steamAppId: steamAppId(environ),
-                gui: /(?:^|\0)(?:WAYLAND_DISPLAY|DISPLAY)=/.test(environ), helper: argv.some(a => a.startsWith("--type=")), tty });
+                gui: /(?:^|\0)(?:WAYLAND_DISPLAY|DISPLAY)=/.test(environ), helper: argv.some(a => a.startsWith("--type=")), tty,
+                exe: winePath(argv[0], env("WINEPREFIX")), heroicApp: env("HEROIC_APP_NAME") });
         }
         return out;
     }
@@ -1211,19 +1321,65 @@ function install() {
         }
         return out;
     }
-    /** Every running game, most specific first: Steam's, then programs you added, then KNOWN_GAMES */
+    // the games Heroic, Lutris and Faugus have installed, to name the Wine games they start; read again every minute
+    let library = null, libraryAt = 0;
+    function launcherLibrary() {
+        if (library && Date.now() - libraryAt < 60000) return library;
+        const heroic = new Map(), installs = [];
+        const json = file => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; } };
+        for (const root of [path.join(home, ".config", "heroic"), path.join(home, ".var", "app", "com.heroicgameslauncher.hgl", "config", "heroic")]) {
+            const files = ["legendaryConfig/legendary/installed.json", "store_cache/legendary_library.json", "gog_store/installed.json",
+                "store_cache/gog_library.json", "nile_config/nile/installed.json", "store_cache/nile_library.json", "sideload_apps/library.json"]
+                .map(f => json(path.join(root, f))).filter(Boolean);
+            const titles = new Map();
+            files.forEach(f => libraryTitles(f, titles));
+            titles.forEach((title, id) => heroic.set(id, title));
+            files.forEach(f => libraryInstalls(f, titles, installs));
+        }
+        for (const root of [path.join(home, ".config", "faugus-launcher"), path.join(home, ".var", "app", "io.github.Faugus.faugus-launcher", "config", "faugus-launcher")])
+            libraryInstalls(json(path.join(root, "games.json")) ?? [], new Map(), installs);
+        for (const db of [path.join(home, ".local", "share", "lutris", "pga.db"), path.join(home, ".var", "app", "net.lutris.Lutris", "data", "lutris", "pga.db")]) {
+            if (!fs.existsSync(db)) continue;
+            try {
+                const { DatabaseSync } = require("node:sqlite");
+                const lutris = new DatabaseSync(db, { readOnly: true });
+                try {
+                    for (const { name, directory } of lutris.prepare("SELECT name, directory FROM games WHERE installed = 1 AND directory != ''").all())
+                        installs.push({ dir: directory, title: name });
+                } finally { lutris.close(); }
+            } catch (e) { warn("Lutris library:", e.message); }
+        }
+        library = { heroic, installs };
+        libraryAt = Date.now();
+        return library;
+    }
+    /** Every running game, most specific first: Steam's, then programs you added, then KNOWN_GAMES, then Wine's */
     function runningGames(procs) {
         const steam = [...runningSteamGames(procs)].map(([appId, processName]) => {
             const name = steamName(appId);
             return { key: `steam:${appId}`, name: name && !STEAM_TOOLS.test(name) ? name : null, processName, appId };
         });
-        return [...steam, ...programGames(procs, options.games ?? [])];
+        const wine = procs.some(p => p.exe) ? wineGames(procs, launcherLibrary(), id => steamName(id) !== null) : [];
+        return [...steam, ...programGames(procs, options.games ?? []), ...wine];
     }
     // games with no Medal game (Steam's tools, or not in Medal's list), and when that was found: asked again after a
     // minute, as the lookup also fails while Medal is signing in or its servers don't answer
     const unknown = new Map();
     const gameContexts = () => [{ type: "CATEGORY", externalId: game.categoryId, metadata: { recording: recording() } },
         ...(game.roblox?.universeId ? [{ type: "ROBLOX_UNIVERSE", externalId: game.roblox.universeId, metadata: { name: game.roblox.name ?? "" } }] : [])];
+    /**
+     * The Medal game for a running game, by its names in turn. A name from its folders (strict) only counts when Medal's
+     * game has exactly that name, as Medal's search otherwise settles for any game whose name is in it.
+     */
+    async function findGame(found, lookup, info) {
+        for (const name of found.names ?? (found.name ? [found.name] : [])) {
+            const id = await lookup(name).catch(() => null);
+            if (!id) continue;
+            const game = info?.(id);
+            if (!found.strict || (game && (sameGame(game.categoryName, name) || sameGame(game.alternativeName, name)))) return id;
+        }
+        return null;
+    }
     async function checkGames() {
         const running = runningGames(scanProcs());
         if (game && running.some(g => g.key === game.key)) {
@@ -1241,7 +1397,7 @@ function install() {
         if (!lookup) return;
         for (const found of running) {
             if (Date.now() - (unknown.get(found.key) ?? 0) < 60000) continue;
-            const categoryId = found.categoryId ?? (found.name ? await lookup(found.name).catch(() => null) : null);
+            const categoryId = found.categoryId ?? await findGame(found, lookup, info);
             if (!categoryId) { unknown.set(found.key, Date.now()); if (found.name) log(`no Medal game found for "${found.name}" (asking again in a minute)`); continue; }
             const categoryName = found.categoryName ?? info?.(categoryId)?.categoryName ?? found.name;
             game = { ...found, categoryId, categoryName, sessionId: randomUUID() };
@@ -1415,7 +1571,7 @@ function install() {
 }
 
 module.exports = {
-    HOOK, PATCHES, hideIds, recorderGamesPage, programName, flatpakApp, programWords, programGames, pickablePrograms, robloxPlace, KNOWN_GAMES, monitorField, recorderMonitorPage, statusMenu, otherRecorders, otherRecordersText, exposeGameLookup, robloxSubgame, vdfValues, steamAppId, UI_PATCHES, GSR_FIELDS, patchRecorder, qualityPage, applySettings, hotkeys, clipLength, accelerator,
+    HOOK, PATCHES, hideIds, recorderGamesPage, programName, flatpakApp, programWords, programGames, pickablePrograms, robloxPlace, KNOWN_GAMES, winePath, gameFolderNames, sameGame, wineGames, libraryTitles, libraryInstalls, WINE_HELPERS, monitorField, recorderMonitorPage, statusMenu, otherRecorders, otherRecordersText, exposeGameLookup, robloxSubgame, vdfValues, steamAppId, UI_PATCHES, GSR_FIELDS, patchRecorder, qualityPage, applySettings, hotkeys, clipLength, accelerator,
     keyName, heldModifiers, gsrOptions, gsrArgs, audioDevices, audioOptions, audioTracks, titleTracksArgs, TRACK_TITLES, audioPage, monitors, activeDisplays, captureTarget, medalResolution, medalDefaults,
     medalCodecs, install,
 };

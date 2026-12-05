@@ -48,7 +48,7 @@
     <td width="33%" valign="top">
       <img src="assets/icons/gamepad.svg" width="40" alt=""><br>
       <b>Knows your game</b><br>
-      <sub>Steam games, Roblox (Sober) and Fortnite show up in Medal and their clips are filed under them. Add any other game from a list of running programs.</sub>
+      <sub>Steam, Heroic, Lutris and other Wine/Proton games, Roblox (Sober) and Fortnite show up in Medal and their clips are filed under them.</sub>
     </td>
   </tr>
   <tr>
@@ -82,7 +82,7 @@
 | Signing in, your library, editing and uploading | Medal's in-game overlay (a desktop notification says a clip was saved instead) |
 | The tray, autostart and Medal's window buttons | Long recordings, bookmarks and screenshots |
 | Clip hotkeys, quality settings and the clip sound | Mouse-button hotkeys |
-| The game you're playing: Steam, Roblox with its experience, Fortnite, or any you add | |
+| The game you're playing: Steam, Wine/Proton (Heroic, Lutris…), Roblox with its experience, Fortnite, or any you add | |
 
 Medal's app is Electron. `install.sh` runs Medal's app code on Linux Electron of the same version and swaps the few
 Windows-only parts for Linux ones. Everything of Medal's is downloaded from Medal, on your machine.
@@ -138,7 +138,15 @@ Medal's games the way Medal matches imported clips.
 
 Roblox through [Sober](https://sober.vinegarhq.org) and Fortnite are found too. For Roblox, the experience you're in
 is read from Sober's log and your clips are tagged with it, as on Windows, so Roblox quests that want a clip of an
-experience count them. Any other game: Recorder Settings › Game detection › **Add a running program**, pick it from the
+experience count them.
+
+Windows games run through Wine or Proton outside Steam are found too: from Heroic, Lutris, Faugus, Epic's own
+launcher, plain `wine`, or added to Steam as a non-Steam game. Heroic and Lutris games are named from the launcher's
+library and matched with Medal's game search; any other is named after its folder (`Games/Hollow Knight/...`) and
+only counts when Medal has a game of exactly that name, so a wrong guess never files your clips under another game.
+Wine's own programs, launchers, crash reporters and anti-cheat are ignored.
+
+Any other game, or one named differently from its folder: Recorder Settings › Game detection › **Add a running program**, pick it from the
 list and type the game as Medal names it; it's matched with Medal's own game search. A program Medal has no game for
 records under Screen Recording.
 

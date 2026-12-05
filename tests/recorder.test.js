@@ -307,3 +307,65 @@ test("exposeGameLookup also exposes the game Medal found", () => {
     const main = "async function Nme(e){const t=1;x(`/categories/search?${c}`);return A?.categoryId&&tC.set(A.categoryId,A),A}";
     assert.ok(r.exposeGameLookup(main).endsWith(";globalThis.__medalLinuxGameId=Nme;globalThis.__medalLinuxGameInfo=id=>tC.get(id)??null;"));
 });
+
+test("winePath turns a Wine program's argv[0] into its Linux path, and leaves out Wine's own", () => {
+    assert.equal(r.winePath("Z:\\mnt\\ssd2\\Games\\Hades\\x64\\Hades.exe"), "/mnt/ssd2/Games/Hades/x64/Hades.exe");
+    assert.equal(r.winePath("C:\\Games\\Hades.exe", "/home/u/pfx/"), "/home/u/pfx/dosdevices/c:/Games/Hades.exe");
+    assert.equal(r.winePath("C:\\Games\\Hades.exe"), null);
+    assert.equal(r.winePath("C:\\windows\\system32\\services.exe", "/home/u/pfx"), null);
+    assert.equal(r.winePath("/usr/bin/heroic"), null);
+});
+
+test("gameFolderNames names a game from its folders, nearest first, then its program", () => {
+    assert.deepEqual(r.gameFolderNames("/mnt/ssd2/Games/Heroic/The Witcher 3 Wild Hunt/bin/x64/witcher3.exe"), ["The Witcher 3 Wild Hunt", "witcher3"]);
+    assert.deepEqual(r.gameFolderNames("/mnt/g/Games/Hollow Knight/hollow_knight.exe"), ["Hollow Knight"]);
+    assert.deepEqual(r.gameFolderNames("/home/u/Games/Heroic/Satisfactory/FactoryGame/Binaries/Win64/FactoryGame-Win64-Shipping.exe"),
+        ["Satisfactory", "Factory Game"]);
+});
+
+test("sameGame ignores case, spaces and punctuation only", () => {
+    assert.ok(sameGameOk("The Witcher 3: Wild Hunt", "The Witcher 3 Wild Hunt"));
+    assert.ok(sameGameOk("league-of-legends", "League of Legends"));
+    assert.ok(!sameGameOk("Fortnite", "Fortnite Client"));
+    assert.ok(!sameGameOk("", ""));
+    function sameGameOk(a, b) { return r.sameGame(a, b); }
+});
+
+test("wineGames finds Wine programs that are games, named from the launcher's library when it has them", () => {
+    const procs = [
+        { name: "services", exe: null },
+        { name: "EpicGamesLauncher", exe: "/home/u/Games/Epic/EpicGamesLauncher.exe" },
+        { name: "Gamble With Your Friends", exe: "/home/u/.local/share/Steam/steamapps/common/Gamble/Gamble With Your Friends.exe", steamAppId: "3892270" },
+        { name: "FortniteClient-Win64-Shipping", exe: "/g/Epic Games/Fortnite/FortniteGame/Binaries/Win64/FortniteClient-Win64-Shipping.exe" },
+        { name: "witcher3", exe: "/g/Heroic/w3/bin/x64/witcher3.exe", heroicApp: "1207664663" },
+        { name: "witcher3", exe: "/g/Heroic/w3/bin/x64/witcher3.exe", heroicApp: "1207664663" },
+        { name: "LeagueClient", exe: "/home/u/Games/league/drive_c/Riot Games/League of Legends/LeagueClient.exe" },
+        { name: "Hades", exe: "/mnt/g/Games/Hades/x64/Hades.exe" },
+    ];
+    const library = { heroic: new Map([["1207664663", "The Witcher 3: Wild Hunt"]]), installs: [{ dir: "/home/u/Games/league", title: "League of Legends" }] };
+    assert.deepEqual(r.wineGames(procs, library), [
+        { key: "wine:/g/Heroic/w3/bin/x64/witcher3.exe", name: "The Witcher 3: Wild Hunt", names: ["The Witcher 3: Wild Hunt"], strict: false, processName: "witcher3" },
+        { key: "wine:/home/u/Games/league/drive_c/Riot Games/League of Legends/LeagueClient.exe", name: "League of Legends", names: ["League of Legends"], strict: false, processName: "LeagueClient" },
+        { key: "wine:/mnt/g/Games/Hades/x64/Hades.exe", name: "Hades", names: ["Hades"], strict: true, processName: "Hades" },
+    ]);
+});
+
+test("libraryTitles and libraryInstalls read Heroic's, Faugus's and similar library files", () => {
+    const legendary = { Fortnite: { app_name: "Fortnite", title: "Fortnite", install_path: "/g/Epic/Fortnite" } };
+    const gogInstalled = { installed: [{ appName: "1207664663", install_path: "/g/GOG/The Witcher 3 Wild Hunt" }] };
+    const gogLibrary = { games: [{ app_name: "1207664663", title: "The Witcher 3: Wild Hunt" }] };
+    const titles = new Map();
+    [legendary, gogInstalled, gogLibrary].forEach(f => r.libraryTitles(f, titles));
+    assert.deepEqual([...titles], [["Fortnite", "Fortnite"], ["1207664663", "The Witcher 3: Wild Hunt"]]);
+    const installs = [];
+    [legendary, gogInstalled].forEach(f => r.libraryInstalls(f, titles, installs));
+    r.libraryInstalls([{ title: "Hades", path: "/home/u/Faugus/Hades/x64/Hades.exe", prefix: "/home/u/pfx" }], new Map(), installs);
+    assert.deepEqual(installs, [{ dir: "/g/Epic/Fortnite", title: "Fortnite" }, { dir: "/g/GOG/The Witcher 3 Wild Hunt", title: "The Witcher 3: Wild Hunt" },
+        { dir: "/home/u/Faugus/Hades/x64", title: "Hades" }]);
+});
+
+test("wineGames finds a game added to Steam as a non-Steam game, which Steam has no game for", () => {
+    const procs = [{ name: "Hades", exe: "/mnt/g/Games/Hades/x64/Hades.exe", steamAppId: "3214567890" }];
+    assert.deepEqual(r.wineGames(procs).length, 0);
+    assert.deepEqual(r.wineGames(procs, undefined, () => false).map(g => g.name), ["Hades"]);
+});
