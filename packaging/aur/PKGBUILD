@@ -3,7 +3,7 @@
 # This package holds medaltv-linux's own scripts only. Medal itself is downloaded from Medal's servers and built per
 # user the first time `medaltv` runs (into ~/.local/share/medaltv-linux), and updated there whenever Medal releases.
 pkgname=medaltv-linux
-pkgver=0.7.0
+pkgver=0.8.0
 pkgrel=1
 pkgdesc="Runs the Medal desktop app (game clips) on Linux, recording with gpu-screen-recorder (unofficial)"
 arch=('x86_64')

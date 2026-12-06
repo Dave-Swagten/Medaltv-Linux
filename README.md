@@ -49,7 +49,7 @@
     <td width="33%" valign="top">
       <img src="assets/icons/gamepad.svg" width="40" alt=""><br>
       <b>Knows your game</b><br>
-      <sub>Steam, Heroic, Lutris, Bottles and other Wine/Proton games, Roblox (Sober) and Fortnite show up in Medal and their clips are filed under them.</sub>
+      <sub>Steam, Heroic, Lutris, Bottles and other Wine/Proton games, Roblox (Sober or Quadra) and Fortnite show up in Medal and their clips are filed under them.</sub>
     </td>
   </tr>
   <tr>
@@ -169,8 +169,8 @@ While a Steam game runs (native or through Proton), Medal shows it as the game y
 under it. The game is found by the `SteamAppId` its processes carry, named from your Steam library, and matched to
 Medal's games the way Medal matches imported clips.
 
-Roblox through [Sober](https://sober.vinegarhq.org) and Fortnite are found too. For Roblox, the experience you're in
-is read from Sober's log and your clips are tagged with it, as on Windows, so Roblox quests that want a clip of an
+Roblox through [Sober](https://sober.vinegarhq.org) or [Quadra](https://quadrahq.org) (AppImage or Flatpak), and Fortnite, are
+found too. For Roblox, the experience you're in is read from Roblox's log and your clips are tagged with it, as on Windows, so Roblox quests that want a clip of an
 experience count them.
 
 Windows games run through Wine or Proton outside Steam are found too: from Heroic, Lutris, Bottles, Faugus, Epic's

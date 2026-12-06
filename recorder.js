@@ -89,14 +89,15 @@ function steamAppId(environ) {
 
 // --- running games that aren't Steam's, found by their program ---
 
-const SOBER = "org.vinegarhq.Sober";
+const SOBER = "org.vinegarhq.Sober", QUADRA = "org.quadrahq.Quadra";
 /**
  * Games found by their program whichever launcher starts them, with Medal's ids for them (its constants, so they work
- * without a lookup). Roblox runs through Sober (a Flatpak), Fortnite through Proton from the Epic Games Launcher,
- * Heroic or Lutris.
+ * without a lookup). Roblox runs through Sober (a Flatpak) or Quadra (macOS Roblox through Rosemary; AppImage or
+ * Flatpak), Fortnite through Proton from the Epic Games Launcher, Heroic or Lutris.
  */
 const KNOWN_GAMES = [
-    { id: "roblox", game: "Roblox", categoryId: "1e2Ad6EOaE", test: p => p.flatpak === SOBER && /^sober$/i.test(p.name) },
+    { id: "roblox", game: "Roblox", categoryId: "1e2Ad6EOaE",
+        test: p => (p.flatpak === SOBER && /^sober$/i.test(p.name)) || (p.macApp === "RobloxPlayer" && p.name === "RobloxPlayer") },
     { id: "fortnite", game: "Fortnite", categoryId: "10cJzcPADb", test: p => /^FortniteClient-.+-Shipping$/i.test(p.name) },
 ];
 
@@ -107,6 +108,18 @@ const KNOWN_GAMES = [
 function programName(argv0, comm) {
     const base = /^\/proc\/self\/exe$/.test(argv0) ? "" : String(argv0 || "").split(/[\\/]/).pop().replace(/\.(exe|x86_64|x86|bin|sh|AppImage)$/i, "").trim();
     return base || String(comm || "").trim();
+}
+
+/**
+ * The macOS app a process runs (Rosemary or Darling start one as `rosemary <path>/X.app`, or its X.app/Contents/MacOS/X),
+ * by its name, or null. Its helpers inside the app (X.app/Contents/MacOS/Helper) are other programs.
+ */
+function macApp(args) {
+    for (const a of args) {
+        const m = String(a).match(/([^/]+)\.app(?:\/Contents\/MacOS\/([^/]+))?\/?$/);
+        if (m && (!m[2] || m[2] === m[1])) return m[1];
+    }
+    return null;
 }
 
 /** The Flatpak app a process belongs to, from /proc/<pid>/cgroup (app-flatpak-<id>-<n>.scope), or null */
@@ -311,6 +324,9 @@ function libraryInstalls(json, titles, out = []) {
  * universeId }; the universe may be missing), or null after leaving. A disconnect right after a join is the old
  * server's, when teleporting between places.
  */
+/** Whether a file in Roblox's macOS log folder is the player's own log (not its crash handler's or Studio's) */
+const robloxPlayerLog = name => /_Player_[^_]+_last\.log$/.test(name);
+
 function robloxPlace(log) {
     let place = null, joinedAt = 0;
     const time = line => Date.parse(line.match(/(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z)/)?.[1] ?? "") || 0;
@@ -1462,7 +1478,8 @@ function install() {
             let tty = false;
             try { tty = /^\/dev\/(pts\/|tty)/.test(fs.readlinkSync(`/proc/${pid}/fd/0`)); } catch {}
             const env = name => environ.match(new RegExp(`(?:^|\0)${name}=([^\0]*)`))?.[1] || null;
-            out.push({ pid: Number(pid), comm, name: programName(argv[0], comm), flatpak: flatpakApp(cgroup), steamAppId: steamAppId(environ),
+            const app = macApp(argv.slice(1));
+            out.push({ pid: Number(pid), comm, name: app ?? programName(argv[0], comm), macApp: app, flatpak: flatpakApp(cgroup), steamAppId: steamAppId(environ),
                 gui: /(?:^|\0)(?:WAYLAND_DISPLAY|DISPLAY)=/.test(environ), helper: argv.some(a => a.startsWith("--type=")), tty,
                 exe: winePath(argv[0], env("WINEPREFIX")), heroicApp: env("HEROIC_APP_NAME") });
         }
@@ -1579,9 +1596,10 @@ function install() {
         }
     }
 
-    // Roblox: the experience being played, from Sober's log, tells Medal which one (its "subgame"), as Medal's Windows
-    // recorder does. Clips are tagged with it, which Roblox quests count.
+    // Roblox: the experience being played, from Roblox's log (Sober's, or the macOS client's in Quadra's prefix), tells
+    // Medal which one (its "subgame"), as Medal's Windows recorder does. Clips are tagged with it, which Roblox quests count.
     const soberLogs = path.join(home, ".var", "app", SOBER, "data", "sober", "sober_logs");
+    const quadraData = [path.join(home, ".local", "share", "quadra"), path.join(home, ".var", "app", QUADRA, "data", "quadra")];
     const robloxNames = new Map(); // place id → { universeId, name }
     async function robloxExperience(place) {
         if (robloxNames.has(place.placeId)) return robloxNames.get(place.placeId);
@@ -1596,10 +1614,15 @@ function install() {
         if (subgameId != null) robloxNames.set(place.placeId, experience);
         return experience;
     }
-    function soberLog() {
+    const files = dir => { try { return fs.readdirSync(dir).map(f => path.join(dir, f)); } catch { return []; } };
+    /** The newest Roblox log: the running client's */
+    function robloxLog() {
         try {
-            const newest = fs.readdirSync(soberLogs).map(f => path.join(soberLogs, f)).filter(f => fs.statSync(f).isFile())
-                .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0];
+            const quadraLogs = quadraData.flatMap(d => files(path.join(d, "prefix", "root", "Users")))
+                .flatMap(user => files(path.join(user, "Library", "Logs", "Roblox")))
+                .filter(f => robloxPlayerLog(path.basename(f)));
+            const mtime = f => { try { const s = fs.statSync(f); return s.isFile() ? s.mtimeMs : -1; } catch { return -1; } };
+            const newest = [...files(soberLogs), ...quadraLogs].filter(f => mtime(f) >= 0).sort((a, b) => mtime(b) - mtime(a))[0];
             if (!newest) return "";
             const { size } = fs.statSync(newest), fd = fs.openSync(newest, "r");
             try {
@@ -1611,7 +1634,7 @@ function install() {
     }
     async function checkRoblox(force = false) {
         const playing = game;
-        const place = robloxPlace(soberLog());
+        const place = robloxPlace(robloxLog());
         const experience = place ? await robloxExperience(place) : null;
         if (game !== playing) return;
         const before = game.roblox?.universeId ?? null;
@@ -1744,7 +1767,7 @@ function install() {
 }
 
 module.exports = {
-    HOOK, PATCHES, hideIds, barePage, recordingPage, RECORDING_PAGES, searchResults, searchList, searchEntries, SEARCH_ROWS, recorderGamesPage, programName, flatpakApp, programWords, programGames, pickablePrograms, robloxPlace, KNOWN_GAMES, winePath, gameFolderNames, sameGame, wineGames, libraryTitles, libraryInstalls, bottlesPrograms, WINE_HELPERS, monitorField, recorderMonitorPage, statusMenu, otherRecorders, otherRecordersText, exposeGameLookup, robloxSubgame, vdfValues, steamAppId, UI_PATCHES, GSR_FIELDS, patchRecorder, qualityPage, applySettings, hotkeys, clipLength, accelerator,
+    HOOK, PATCHES, hideIds, barePage, recordingPage, RECORDING_PAGES, searchResults, searchList, searchEntries, SEARCH_ROWS, recorderGamesPage, programName, flatpakApp, programWords, programGames, pickablePrograms, robloxPlace, robloxPlayerLog, macApp, KNOWN_GAMES, winePath, gameFolderNames, sameGame, wineGames, libraryTitles, libraryInstalls, bottlesPrograms, WINE_HELPERS, monitorField, recorderMonitorPage, statusMenu, otherRecorders, otherRecordersText, exposeGameLookup, robloxSubgame, vdfValues, steamAppId, UI_PATCHES, GSR_FIELDS, patchRecorder, qualityPage, applySettings, hotkeys, clipLength, accelerator,
     keyName, heldModifiers, gsrOptions, gsrArgs, audioDevices, audioOptions, audioTracks, titleTracksArgs, TRACK_TITLES, audioPage, monitors, activeDisplays, captureTarget, medalResolution, medalDefaults,
     medalCodecs, install,
 };

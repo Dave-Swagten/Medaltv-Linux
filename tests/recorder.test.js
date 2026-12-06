@@ -274,6 +274,24 @@ test("programGames finds your programs first, then Roblox through Sober and Fort
     assert.deepEqual(r.programGames([]), []);
 });
 
+test("Roblox through Quadra: the macOS player under Rosemary, its own log, not its helpers", () => {
+    const quadra = "/home/u/.local/share/quadra/roblox/RobloxPlayer.app";
+    assert.equal(r.macApp([quadra]), "RobloxPlayer");
+    assert.equal(r.macApp(["run", `${quadra}/Contents/MacOS/RobloxPlayer`]), "RobloxPlayer");
+    assert.equal(r.macApp(["run", `${quadra}/Contents/MacOS/RobloxCrashHandler`, "--no-rate-limit"]), null);
+    assert.equal(r.macApp(["run", `${quadra}/Contents/MacOS/RobloxMenuBar.app/Contents/MacOS/RobloxMenuBar`]), "RobloxMenuBar");
+    assert.equal(r.macApp(["server", "--directory", "/run/user/1000/rosemary"]), null);
+    const game = procs => r.programGames(procs).find(g => g.known === "roblox");
+    assert.equal(game([{ name: "RobloxPlayer", macApp: "RobloxPlayer", flatpak: null }])?.processName, "RobloxPlayer");
+    assert.equal(game([{ name: "RobloxPlayer", macApp: "RobloxPlayer", flatpak: "org.quadrahq.Quadra" }])?.categoryId, "1e2Ad6EOaE");
+    assert.equal(game([{ name: "RobloxMenuBar", macApp: "RobloxMenuBar", flatpak: null }, { name: "RobloxPlayer", macApp: null, flatpak: null }]), undefined);
+    assert.ok(r.robloxPlayerLog("0.749.0.7491426_20261206T180356Z_Player_03eb2_last.log"));
+    assert.ok(!r.robloxPlayerLog("0.749.0.7491426_20261206T180356Z_Player_74823_CrashHandler_last.log"));
+    assert.ok(!r.robloxPlayerLog("0.749.0.7491426_20261206T180356Z_Studio_1a2b3_last.log"));
+    // the macOS client's join line, as Sober's
+    assert.deepEqual(r.robloxPlace("2026-12-06T18:05:00.000Z,1.0,abc,6 [FLog::Output] ! Joining game 'x' place 920587237 at 10.0.0.1"), { placeId: "920587237", universeId: null });
+});
+
 test("pickablePrograms lists programs with a window, once, without the desktop's or Medal's", () => {
     const procs = [
         { pid: 1, name: "plasmashell", gui: true },
