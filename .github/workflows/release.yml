@@ -1,4 +1,5 @@
-# When a release is published, attaches medaltv-linux-<tag>.tar.gz and its SHA256SUMS to it, after the tests pass.
+# When a release is published, attaches medaltv-linux-<tag>.tar.gz, the AppImage and their SHA256SUMS to it, after the
+# tests pass, then sends the release to the openSUSE Build Service (deb and rpm packages) when its secrets are set.
 # install.sh's self-update only installs a release once these are there and the checksum matches.
 # Run it by hand (Actions › Release files › Run workflow) to add them to an older release.
 name: Release files
@@ -30,10 +31,20 @@ jobs:
           node-version: 24
       - run: node --test tests/*.test.js
       - run: python3 -m unittest discover -s tests
-      - name: Build the download and its checksum
+      - name: Build the download, the AppImage and their checksums
         run: |
           git archive --format=tar.gz --prefix="medaltv-linux-$TAG/" -o "medaltv-linux-$TAG.tar.gz" "$TAG"
-          sha256sum "medaltv-linux-$TAG.tar.gz" > SHA256SUMS
+          packaging/appimage/build.sh "$TAG" .
+          sha256sum "medaltv-linux-$TAG.tar.gz" Medaltv-Linux-*-x86_64.AppImage > SHA256SUMS
           cat SHA256SUMS
       - name: Attach them to the release
-        run: gh release upload "$TAG" "medaltv-linux-$TAG.tar.gz" SHA256SUMS --clobber
+        run: gh release upload "$TAG" "medaltv-linux-$TAG.tar.gz" Medaltv-Linux-*-x86_64.AppImage SHA256SUMS --clobber
+      # deb and rpm packages: needs the repository secrets OBS_USER and OBS_PASSWORD (an openSUSE account), and
+      # OBS_PROJECT (like home:<user>) with a package named medaltv-linux in it; skipped without them
+      - name: Send the release to the openSUSE Build Service
+        env:
+          OBS_USER: ${{ secrets.OBS_USER }}
+          OBS_PASSWORD: ${{ secrets.OBS_PASSWORD }}
+          OBS_PROJECT: ${{ secrets.OBS_PROJECT }}
+        if: env.OBS_USER != ''
+        run: packaging/obs/publish.sh "$TAG" "medaltv-linux-$TAG.tar.gz"

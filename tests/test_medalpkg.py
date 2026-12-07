@@ -6,6 +6,7 @@ import unittest
 import zipfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import medalpkg  # noqa: E402
 from medalpkg import extract_resources, integrity, newest_full  # noqa: E402
 
 
@@ -59,6 +60,27 @@ class Integrity(unittest.TestCase):
             f.write(b"hello\n")
             f.flush()
             self.assertEqual(integrity(f.name), "sha512-58IrmUxZ2c8rSOVJseJGZmNgRZMNPafBrLKZ0cO3+TH5Sq5B7dosKyB6NuEPi8uNRSI+VIePWzFufOO2vAGWKQ==")
+
+
+
+@unittest.skipUnless(hasattr(zipfile, "ZIP_ZSTANDARD") and medalpkg.shutil.which("zstd"), "needs Python 3.14 to write the test zip, and zstd")
+class ZstandardFallback(unittest.TestCase):
+    """Medal's packages are Zstandard zips; older Pythons decompress them with the zstd command"""
+    def test_reads_zstandard_files_without_python_3_14(self):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_ZSTANDARD) as z:
+            z.writestr("lib/app/version", "44.9.3\n")
+            z.writestr("lib/app/resources/app.asar", os.urandom(1 << 16) * 4)
+        native, medalpkg.NATIVE_ZSTD = medalpkg.NATIVE_ZSTD, False
+        try:
+            z = medalpkg.open_package(io.BytesIO(buf.getvalue()))
+            self.assertEqual(medalpkg.read_member(z, "lib/app/version"), b"44.9.3\n")
+            with tempfile.TemporaryDirectory() as d:
+                medalpkg.extract_resources(z, d)
+                with open(os.path.join(d, "app.asar"), "rb") as f:
+                    self.assertEqual(f.read(), zipfile.ZipFile(buf).read("lib/app/resources/app.asar"))
+        finally:
+            medalpkg.NATIVE_ZSTD = native
 
 
 if __name__ == "__main__":

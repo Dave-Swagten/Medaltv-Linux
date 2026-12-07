@@ -90,13 +90,26 @@ Windows-only parts for Linux ones. Everything of Medal's is downloaded from Meda
 
 ## 📦 Install
 
-Needs `curl`, `unzip`, **Python 3.14+** (Medal's packages use Zstandard zip compression) and `ffmpeg`
-(Medal uses it to import and edit clips). `sqlite3` is optional. If gpu-screen-recorder isn't installed, `install.sh`
+### The easy way: AppImage
+
+Download `Medaltv-Linux-<version>-x86_64.AppImage` from the
+[latest release](https://github.com/Dave-Swagten/medaltv-linux/releases/latest), make it executable (right-click ›
+Properties › Allow executing as program, or `chmod +x Medaltv-Linux-*.AppImage`) and open it. It sets Medal up for you
+with the same `install.sh` as below, and brings its own Python, so you don't need a terminal. If gpu-screen-recorder
+is missing it offers to install it from Flathub. Afterwards Medal is in your app menu and updates itself, so the
+AppImage can be deleted. It needs `curl` and `unzip`, which most distros have, and `ffmpeg` for the clip editor.
+
+The AppImage file uses its own icon; once Medal is set up, the menu entry uses Medal's icon, from Medal's own download.
+
+### With install.sh
+
+Needs `curl`, `unzip`, Python 3 (3.14+, or an older one with the `zstd` command: Medal's packages use Zstandard zip
+compression) and `ffmpeg` (Medal uses it to import and edit clips). `sqlite3` is optional. If gpu-screen-recorder isn't installed, `install.sh`
 offers to install it (pacman, apt where Debian has it, or the Flathub app).
 
 ```sh
 # Ubuntu / Debian
-sudo apt install curl unzip python3 ffmpeg sqlite3 libnss3 libgtk-3-0t64 libasound2t64 libgbm1
+sudo apt install curl unzip python3 zstd ffmpeg sqlite3 libnss3 libgtk-3-0t64 libasound2t64 libgbm1
 git clone https://github.com/Dave-Swagten/medaltv-linux && cd medaltv-linux
 ./install.sh
 ```
@@ -107,8 +120,8 @@ Without git: download `medaltv-linux-<version>.tar.gz` and `SHA256SUMS` from the
 
 Start Medal from your app menu, or run `medaltv`.
 
-An AUR package (`yay -S medaltv-linux`) is coming soon. Until then, `install.sh` works on Arch, CachyOS and
-EndeavourOS too, and keeps itself up to date.
+An AUR package (`yay -S medaltv-linux`) and deb and rpm packages are coming soon. Until then, the AppImage and
+`install.sh` work on every distro, Arch, CachyOS and EndeavourOS included, and keep themselves up to date.
 
 MedalMod comes from MedalMod's latest GitHub release, which is built from its `main` branch. `./install.sh --no-medalmod` skips it
 (delete `~/.local/share/medaltv-linux/no-medalmod` to undo).
@@ -139,7 +152,7 @@ MedalMod comes from MedalMod's latest GitHub release, which is built from its `m
   installs nothing as root.
 - **`./install.sh --uninstall`** removes all of the above. Your Medal data and clips stay.
 
-The whole thing is about 2,600 lines in five files ([install.sh](install.sh), [medalpkg.py](medalpkg.py) and the
+The whole thing is about 3,200 lines in five files ([install.sh](install.sh), [medalpkg.py](medalpkg.py) and the
 three above), small enough to read before you run it.
 
 </details>

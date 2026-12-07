@@ -1,0 +1,5 @@
+medaltv-linux (@VERSION@-1) unstable; urgency=medium
+
+  * Release v@VERSION@: https://github.com/Dave-Swagten/Medaltv-Linux/releases/tag/v@VERSION@
+
+ -- Dave-Swagten <https://github.com/Dave-Swagten>  @DATE@

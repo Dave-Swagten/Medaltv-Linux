@@ -1,0 +1,13 @@
+#!/usr/bin/make -f
+%:
+	dh $@
+
+override_dh_auto_build:
+
+override_dh_auto_install:
+	install -Dm755 install.sh debian/medaltv-linux/usr/share/medaltv-linux/install.sh
+	install -Dm644 -t debian/medaltv-linux/usr/share/medaltv-linux medalpkg.py loader.js recorder.js portal.js
+	echo "v$$(dpkg-parsechangelog -S Version | sed 's/-.*//')" > debian/medaltv-linux/usr/share/medaltv-linux/VERSION
+	touch debian/medaltv-linux/usr/share/medaltv-linux/PACKAGED
+	install -Dm755 packaging/aur/medaltv debian/medaltv-linux/usr/bin/medaltv
+	install -Dm644 packaging/aur/medal.desktop debian/medaltv-linux/usr/share/applications/medal.desktop

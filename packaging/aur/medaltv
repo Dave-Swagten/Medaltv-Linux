@@ -5,6 +5,13 @@ app=${XDG_DATA_HOME:-$HOME/.local/share}/medaltv-linux/app/medal
 if [ ! -x "$app" ] && command -v notify-send >/dev/null; then
     notify-send -a Medal -i medal "Setting up Medal" "Downloading Medal for the first time; it starts in a minute." 2>/dev/null &
 fi
+# the deb and rpm packages only recommend gpu-screen-recorder (few distros have it): say where to get it
+gsr=com.dec05eba.gpu_screen_recorder
+if ! command -v gpu-screen-recorder >/dev/null && ! { command -v flatpak >/dev/null && flatpak info "$gsr" >/dev/null 2>&1; }; then
+    echo "medaltv: Medal records with gpu-screen-recorder, which isn't installed: flatpak install flathub $gsr" >&2
+    command -v notify-send >/dev/null && notify-send -a Medal -i medal "Medal can't record yet" \
+        "Install gpu-screen-recorder from Flathub or your package manager." 2>/dev/null &
+fi
 /usr/share/medaltv-linux/install.sh --update || echo "medaltv: could not build or update Medal" >&2
 [ -x "$app" ] || { echo "medaltv: Medal isn't built; run /usr/share/medaltv-linux/install.sh to see why" >&2; exit 1; }
 # no Chromium sandbox, which needs a root-owned setuid chrome-sandbox in a folder of the user's

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Medaltv-Linux
+Comment=Sets up the Medal desktop app on Linux, then starts it (unofficial)
+Exec=AppRun %U
+Icon=medaltv-linux
+Type=Application
+Categories=Game;AudioVideo;
+Terminal=false

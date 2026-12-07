@@ -156,7 +156,8 @@ install_gsr() {
         case $answer in [nN]*) echo "Skipped; Medal won't record until it's installed." ;; *) $how ;; esac
     fi
 }
-if [ "$update" = 0 ] && ! has_gsr; then install_gsr; fi
+# (the AppImage asks itself, with a dialog)
+if [ "$update" = 0 ] && [ -z "${MEDALTV_GSR_ASKED:-}" ] && ! has_gsr; then install_gsr; fi
 
 # --- what is the newest release? ---
 mkdir -p "$DATA" "$CACHE"
@@ -283,6 +284,8 @@ chmod +x "$DATA/installer/install.sh"
 cat > "$BIN/medaltv" <<EOF
 #!/usr/bin/env bash
 # Starts Medal; checks for a new release of Medal, MedalMod or medaltv-linux first
+# (with the Python the AppImage brought, if it set Medal up)
+[ -x "$DATA/python/bin/python3" ] && export PATH="$DATA/python/bin:\$PATH"
 "$DATA/installer/install.sh" --update || echo "medaltv: update failed, starting the installed version" >&2
 # shortcut: no Chromium sandbox, which needs a root-owned setuid chrome-sandbox; fine for a trusted app,
 # set it up by hand (chown root + chmod 4755 on $DATA/app/chrome-sandbox) to drop the flag

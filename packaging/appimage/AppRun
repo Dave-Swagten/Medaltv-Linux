@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# Medaltv-Linux's AppImage: sets Medal up for this user the first time (with the same install.sh as everywhere, and
+# Python bundled), then starts it. After that Medal is in the app menu and keeps itself up to date, so this file can
+# be deleted. Nothing of Medal's is in it: Medal is downloaded from Medal's own servers.
+set -uo pipefail
+here=$(dirname "$(readlink -f "$0")")
+DATA=${XDG_DATA_HOME:-$HOME/.local/share}/medaltv-linux
+BIN=$HOME/.local/bin
+TITLE="Medaltv-Linux"
+GSR_FLATPAK=com.dec05eba.gpu_screen_recorder
+
+# --- dialogs: zenity (GNOME and most desktops), kdialog (KDE), or else a notification and the terminal ---
+has() { command -v "$1" >/dev/null 2>&1; }
+info() {
+    if has zenity; then zenity --info --title="$TITLE" --width=420 --text="$1" 2>/dev/null
+    elif has kdialog; then kdialog --title "$TITLE" --msgbox "$1" 2>/dev/null
+    else has notify-send && notify-send -a "$TITLE" "$TITLE" "$1"; echo "$1"; fi
+}
+error() {
+    if has zenity; then zenity --error --title="$TITLE" --width=420 --text="$1" 2>/dev/null
+    elif has kdialog; then kdialog --title "$TITLE" --error "$1" 2>/dev/null
+    else has notify-send && notify-send -a "$TITLE" -u critical "$TITLE" "$1"; echo "$1" >&2; fi
+}
+ask() { # question yes-label: true for yes
+    if has zenity; then zenity --question --title="$TITLE" --width=420 --ok-label="$2" --cancel-label="Not now" --text="$1" 2>/dev/null
+    elif has kdialog; then kdialog --title "$TITLE" --yes-label "$2" --no-label "Not now" --yesno "$1" 2>/dev/null
+    elif [ -t 0 ]; then read -rp "$1 [Y/n] " a; case $a in [nN]*) false ;; *) true ;; esac
+    else false; fi
+}
+progress() { # text: shows install.sh's output lines until stdin ends
+    if has zenity; then sed -u 's/^/# /' | zenity --progress --pulsate --auto-close --no-cancel --title="$TITLE" --width=480 --text="$1" 2>/dev/null
+    else has notify-send && notify-send -a "$TITLE" "$TITLE" "$1"; cat; fi
+}
+# the distro's command for a package, for the user to run (it needs their password)
+pkg_command() { # arch-name debian-name fedora-name
+    if has pacman; then echo "sudo pacman -S --needed $1"
+    elif has apt-get; then echo "sudo apt install $2"
+    elif has dnf; then echo "sudo dnf install $3"
+    elif has zypper; then echo "sudo zypper install $3"
+    else echo "your package manager (package: $2)"; fi
+}
+
+# --- set up already (by this AppImage, by hand or by a package): just start Medal ---
+if [ -x "$BIN/medaltv" ] && [ -x "$DATA/app/medal" ]; then exec "$BIN/medaltv" "$@"; fi
+if [ -x /usr/bin/medaltv ] && [ -f /usr/share/medaltv-linux/PACKAGED ]; then exec /usr/bin/medaltv "$@"; fi
+
+# --- what Medal needs from the system ---
+missing=()
+for tool in curl unzip; do has "$tool" || missing+=("$tool"); done
+if [ ${#missing[@]} -gt 0 ]; then
+    error "Medal needs ${missing[*]} to be set up. Install it with:
+
+$(pkg_command "${missing[*]}" "${missing[*]}" "${missing[*]}")
+
+and open this file again."
+    exit 1
+fi
+if ! has ffprobe; then
+    info "Medal uses ffmpeg to trim, edit and render clips, and it isn't installed. You can install it later with:
+
+$(pkg_command ffmpeg ffmpeg ffmpeg)
+
+Setting up Medal now."
+fi
+has_gsr() { has gpu-screen-recorder || { has flatpak && flatpak info "$GSR_FLATPAK" >/dev/null 2>&1; }; }
+if ! has_gsr; then
+    if has flatpak && ask "Medal records your clips with gpu-screen-recorder, which isn't installed. Install it from Flathub now?" "Install"; then
+        { flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo 2>&1
+          flatpak install --user -y --noninteractive flathub "$GSR_FLATPAK" 2>&1; } | progress "Installing gpu-screen-recorder"
+        has_gsr || error "gpu-screen-recorder could not be installed. Install it from your app store (it's on Flathub), or Medal can't record."
+    elif ! has flatpak; then
+        info "Medal records your clips with gpu-screen-recorder, which isn't installed. Install it with:
+
+$(pkg_command gpu-screen-recorder gpu-screen-recorder gpu-screen-recorder)
+
+or from Flathub. Medal can't record until it's there."
+    fi
+fi
+
+# --- Python, bundled: kept next to Medal, as the launcher's updates need it too ---
+mkdir -p "$DATA"
+if [ ! -x "$DATA/python/bin/python3" ] || ! cmp -s "$here/python/VERSION" "$DATA/python/VERSION"; then
+    rm -rf "$DATA/python.new"
+    cp -a "$here/python" "$DATA/python.new" && rm -rf "$DATA/python" && mv "$DATA/python.new" "$DATA/python"
+fi
+export PATH="$DATA/python/bin:$PATH"
+
+# --- set Medal up ---
+log=$(mktemp)
+MEDALTV_GSR_ASKED=1 "$here/medaltv-linux/install.sh" 2>&1 | tee "$log" | progress "Setting up Medal: downloading it from Medal's servers. This takes a minute."
+status=${PIPESTATUS[0]}
+if [ "$status" != 0 ] || [ ! -x "$BIN/medaltv" ]; then
+    error "Medal could not be set up:
+
+$(tail -n 8 "$log")"
+    rm -f "$log"
+    exit 1
+fi
+rm -f "$log"
+# Medal's Electron needs the desktop's usual libraries (GTK, NSS, ALSA...); a very minimal system may lack some
+libs=$(ldd "$DATA/app/medal" 2>/dev/null | awk '/not found/ {print $1}' | tr '\n' ' ')
+if [ -n "$libs" ]; then
+    error "Medal is set up, but it needs libraries your system doesn't have: $libs
+
+On Ubuntu and Debian: sudo apt install libgtk-3-0t64 libnss3 libasound2t64 libgbm1
+On Fedora: sudo dnf install gtk3 nss alsa-lib mesa-libgbm
+
+Then open this file again."
+    exit 1
+fi
+has notify-send && notify-send -a "$TITLE" "Medal is set up" "It's in your app menu now and updates itself; you can delete the AppImage." 2>/dev/null
+exec "$BIN/medaltv" "$@"

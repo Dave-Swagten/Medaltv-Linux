@@ -6,8 +6,8 @@
   medalpkg.py clipsound <file>          saves Medal's clip sound, from its Windows recorder, as <file>
   medalpkg.py integrity <file>          <file>'s npm-style integrity (sha512-<base64>), to check an npm download
 
-Medal's packages are zips compressed with Zstandard, which unzip cannot read; Python's zipfile can
-from 3.14 on.
+Medal's packages are zips compressed with Zstandard, which unzip cannot read. Python's zipfile can from 3.14 on;
+older Pythons hand each file's compressed bytes to the zstandard module or the zstd command instead.
 """
 import base64
 import hashlib
@@ -16,7 +16,10 @@ import json
 import os
 import re
 import shutil
+import struct
+import subprocess
 import sys
+import threading
 import urllib.request
 import zipfile
 
@@ -33,11 +36,73 @@ def newest_full(feed):
     return max(full, key=lambda a: version_key(a["Version"]))
 
 
+ZSTANDARD = 93  # a zip's compression method number for Zstandard
+NATIVE_ZSTD = hasattr(zipfile, "ZIP_ZSTANDARD") and not os.environ.get("MEDALPKG_NO_NATIVE_ZSTD")
+
+
+def zstd_decompressor():
+    """A function that copies Zstandard data from one file to another, without Python 3.14's zipfile"""
+    try:
+        import zstandard
+        return lambda src, out: zstandard.ZstdDecompressor().copy_stream(src, out)
+    except ImportError:
+        pass
+    if shutil.which("zstd"):
+        def run(src, out):
+            p = subprocess.Popen(["zstd", "-dc", "-q"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            def feed():
+                try: shutil.copyfileobj(src, p.stdin)
+                finally: p.stdin.close()
+            feeder = threading.Thread(target=feed)
+            feeder.start()
+            shutil.copyfileobj(p.stdout, out)
+            feeder.join()
+            if p.wait():
+                raise ValueError("zstd could not decompress Medal's package")
+        return run
+    sys.exit("Medal's package is Zstandard-compressed: this needs Python 3.14 or newer, "
+             "or the zstd command (package: zstd)")
+
+
 def open_package(path):
     z = zipfile.ZipFile(path)
-    if any(i.compress_type == 93 for i in z.infolist()) and not hasattr(zipfile, "ZIP_ZSTANDARD"):
-        sys.exit(f"Medal's package is Zstandard-compressed; this needs Python 3.14 or newer (you have {sys.version.split()[0]})")
+    if not NATIVE_ZSTD and any(i.compress_type == ZSTANDARD for i in z.infolist()):
+        z.zstd = zstd_decompressor()
     return z
+
+
+class Limited(io.RawIOBase):
+    """The next `size` bytes of a file"""
+    def __init__(self, f, size):
+        self.f, self.left = f, size
+    def readable(self): return True
+    def readinto(self, b):
+        n = self.f.readinto(memoryview(b)[:min(len(b), self.left)]) if self.left else 0
+        self.left -= n
+        return n
+
+
+def copy_member(z, info, out):
+    """Writes a file of the package to `out`, decompressing it"""
+    if info.compress_type != ZSTANDARD or NATIVE_ZSTD:
+        with z.open(info) as src:
+            shutil.copyfileobj(src, out)
+        return
+    # the file's compressed bytes follow its local header (30 bytes, its name, an extra field)
+    f = z.fp
+    f.seek(info.header_offset)
+    header = f.read(30)
+    if header[:4] != b"PK\x03\x04":
+        raise ValueError(f"bad zip header for {info.filename}")
+    name_len, extra_len = struct.unpack("<HH", header[26:30])
+    f.seek(info.header_offset + 30 + name_len + extra_len)
+    z.zstd(io.BufferedReader(Limited(f, info.compress_size)), out)
+
+
+def read_member(z, name):
+    out = io.BytesIO()
+    copy_member(z, z.getinfo(name), out)
+    return out.getvalue()
 
 
 def extract_resources(z, dest):
@@ -51,8 +116,8 @@ def extract_resources(z, dest):
             raise ValueError(f"unsafe path in package: {name}")
         target = os.path.join(dest, rel)
         os.makedirs(os.path.dirname(target), exist_ok=True)
-        with z.open(info) as src, open(target, "wb") as out:
-            shutil.copyfileobj(src, out)
+        with open(target, "wb") as out:
+            copy_member(z, info, out)
 
 
 RECORDER = "https://cdn.medal.tv/production/recorder/version.json"
@@ -92,8 +157,8 @@ def clip_sound():
     with urllib.request.urlopen(RECORDER, timeout=30) as r:
         versions = json.load(r)
     newest = max(versions, key=lambda v: version_key(v["semver"]))
-    package = zipfile.ZipFile(io.BufferedReader(RemoteFile(newest["downloadUrl"]), buffer_size=1 << 20))
-    dll = package.read("Recorder.Shared.dll")
+    package = open_package(io.BufferedReader(RemoteFile(newest["downloadUrl"]), buffer_size=1 << 20))
+    dll = read_member(package, "Recorder.Shared.dll")
     # .NET keeps the resources in name order, each a 4-byte length and the data
     names = sorted(set(re.findall(rb"Recorder\.Shared\.Sound\.Assets\.(\w+)\.wav", dll)))
     sounds = [m.start() for m in re.finditer(rb"RIFF....WAVE", dll, re.S)]
@@ -122,7 +187,7 @@ if __name__ == "__main__":
         print(a["Version"], a["FileName"], a["SHA256"].lower())
     elif cmd == "electron":
         # Electron's own "version" file, which Medal's package keeps
-        print(open_package(sys.argv[2]).read("lib/app/version").decode().strip())
+        print(read_member(open_package(sys.argv[2]), "lib/app/version").decode().strip())
     elif cmd == "resources":
         extract_resources(open_package(sys.argv[2]), sys.argv[3])
     elif cmd == "integrity":
