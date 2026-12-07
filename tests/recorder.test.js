@@ -46,19 +46,30 @@ test("the patches match Medal's code", { skip: !asar || !existsSync(asar) }, () 
     }
     const modes = r.UI_PATCHES["chunks/renderer-RecorderModes.js"][0];
     assert.ok(read("chunks/renderer-RecorderModes.js").replace(modes[1], modes[2]).includes("!1&&(0,"));
-    assert.ok(r.qualityPage(read("chunks/renderer-Quality.js")).includes("(__medalLinuxGsr,{})"));
+    const quality = r.qualityPage(read("chunks/renderer-Quality.js"));
+    assert.ok(quality.includes("(__medalLinuxGsr,{})"));
+    // gpu-screen-recorder's presets instead of Medal's, with Medal's resolution, FPS and bitrate fields
+    assert.match(quality, /\(__medalLinuxPresets,\{fields:\[[\w$]+,[\w$]+,[\w$]+\],res:[\w$]+,fps:[\w$]+,rate:[\w$]+,hotkeys:[\w$]+\.Hotkeys\}\)/);
+    assert.match(quality, /\.Bitrate,"Hotkeys"\]/);
+    assert.ok(quality.startsWith("var __medalLinuxClipSizes="));
+    const bitrates = r.UI_PATCHES["chunks/renderer-QualityWarningList.js"].reduce((code, [, find, replace]) => code.replace(find, replace), read("chunks/renderer-QualityWarningList.js"));
+    assert.match(bitrates, /:\[\.\.\.new Set\(\[\.\.\.\w+,40\]\)\]\.sort\(\(a,b\)=>a-b\);return/);
+    assert.match(bitrates, /\w+=50,\w+=70,\w+=\w+=>\{if/);
+    assert.ok(!quality.includes("selectedPreset"));
+    assert.match(quality, /=1440,\w+=120,\w+=50,/);
     const rs = r.UI_PATCHES["chunks/renderer-RecorderSettings.js"];
     const recorderPage = rs.reduce((code, [, find, replace]) => typeof find === "function" ? find(code) : code.replace(find, replace), read("chunks/renderer-RecorderSettings.js"));
-    assert.match(recorderPage, /\(0,\w+\.jsx\)\(\w+,\{\}\),\(0,\w+\.jsx\)\(__medalLinuxMonitorSection,\{\}\),\(0,\w+\.jsx\)\(__medalLinuxGamesSection,\{\}\)\]\}\);export\{/);
+    assert.match(recorderPage, /\(0,\w+\.jsx\)\(\w+,\{\}\),\(0,\w+\.jsx\)\(__medalLinuxDesktopSection,\{\}\),\(0,\w+\.jsx\)\(__medalLinuxMonitorSection,\{\}\),\(0,\w+\.jsx\)\(__medalLinuxGamesSection,\{\}\)\]\}\);export\{/);
     assert.ok(r.audioPage(read("chunks/renderer-Audio.js")).includes("(__medalLinuxAudio,{})"));
     // the Recording page: every patch of each file, in order, still leaves the parts it needs
     const all = file => r.UI_PATCHES[file].reduce((code, [, find, replace]) => typeof find === "function" ? find(code) : code.replace(find, replace), read(file));
     const hotkeys = all("chunks/renderer-CaptureHotkeys.js");
     assert.ok(hotkeys.includes('title:"Linux Recording"') && hotkeys.includes("(__medalLinuxPages,{})]});export{"));
-    for (const page of r.RECORDING_PAGES) assert.match(all(`chunks/renderer-${page}.js`), /=p=>\(0,\w+\.jsxs\)\(p\?\.bare\?\w+\.Fragment:/, page);
+    for (const page of r.RECORDING_PAGES) assert.match(all(`chunks/renderer-${page}.js`), /=p=>!p\?\.bare\?\(0,\w+\.jsx\)\(__medalLinuxMoved,\{\}\):\(0,\w+\.jsxs\)\(\w+\.Fragment,\{children:\[null&&/, page);
     assert.match(all("chunks/renderer-SettingsLayout.js"), /\{to:"\/settings\/capture-hotkeys",children:"Linux Recording"\}/);
     const menu = r.statusMenu(read("renderer.min.js"));
-    for (const part of ["(__medalLinuxMonitor,{})", "(__medalLinuxMic,{})"]) assert.ok(menu.includes(part), part);
+    for (const part of ["(__medalLinuxMonitor,{}),(0,s.jsx)(__medalLinuxDesktop,{})", "(__medalLinuxMic,{})"]) assert.ok(menu.includes(part), part);
+    assert.match(menu, /var __medalLinuxDesktop=.*handler:\(0,\w+\.jsx\)\(\w+,\{checked:on,onCheckedChange:change\}\)/);
     assert.match(menu, /RecordingEnabled\),\w+=!0/);
     assert.match(menu, /onOpenCaptureSource:\w+,onClose:__medalLinuxClose\}/);
     assert.match(menu, /\(0,\w+\.jsx\)\(__medalLinuxAddProgram,\{onClose:__medalLinuxClose\}\)\]\}\)/);
@@ -162,6 +173,16 @@ test("gsrArgs follows Medal's settings and the gpu-screen-recorder options", () 
     assert.equal(get(other, "-k"), "h264");
     assert.equal(get(other, "-bm"), "qp");
     assert.equal(get(other, "-q"), "very_high");
+    // the Quality page's sizes at a constant bitrate, per clip hotkey length
+    assert.equal(r.clipSizes(40, { hotkeys: [{ action: "clip;length=60", inputs: "F8" }, { action: "clip;length=30", inputs: "F9" }, { action: "clip;length=30", inputs: "F10" }] }),
+        "about 150 MB per 30-second clip, about 300 MB per 1-minute clip");
+    assert.equal(r.clipSizes(40, [{ action: "clip;length=300", inputs: "F8" }]), "about 1.5 GB per 5-minute clip");
+    assert.equal(r.clipSizes(10, [{ action: "clip;length=90", inputs: "F8" }]), "about 113 MB per 90-second clip");
+    assert.equal(r.clipSizes(40, []), "about 300 MB per minute of clip");
+    // each Quality preset is a choice the recorder takes
+    const choices = r.GSR_FIELDS.find(f => f.key === "quality").choices.map(c => c.value);
+    assert.deepEqual(r.QUALITY_PRESETS.map(p => p.value), choices);
+    assert.equal(get(r.gsrArgs({}, { quality: "medium" }, where), "-q"), "medium");
     assert.equal(get(other, "-ac"), "opus");
     assert.equal(get(other, "-fm"), "vfr");
     assert.equal(get(other, "-replay-storage"), "ram");
@@ -355,6 +376,10 @@ test("our settings are search entries on Linux Recording", () => {
         assert.equal(e.id, `/settings/capture-hotkeys#${e.anchorId}`);
     }
     assert.ok(entries.find(e => e.anchorId === "linux-games").searchableLabel.includes("add a running program"));
+    const desktop = entries.find(e => e.anchorId === "linux-record-desktop");
+    assert.equal(desktop.displayLabel, "Record Desktop");
+    assert.deepEqual(desktop.parentLabels, ["Linux Recording", "Recorder Settings"]);
+    assert.ok(desktop.searchableLabel.includes("game launch"));
     const list = r.searchList("x=({storageSettingsV2:m=!1}={})=>[...a()]");
     assert.ok(list.endsWith("x=({storageSettingsV2:m=!1}={})=>[...__medalLinuxSearchEntries(),...a()]"));
     assert.equal(r.searchList("const a=1;"), "const a=1;");
@@ -468,10 +493,24 @@ test("bottlesPrograms reads the programs added to a bottle, Windows and Linux pa
 // stand-ins with the shape of Medal's settings pages (our own code, not Medal's)
 const page = (name, extra = "") => `import{j as e}from"./x.js";import{r as c}from"./y.js";${extra}var H=()=>null,P=p=>p.children,I=()=>null,S=()=>"section",${name}=()=>(0,e.jsxs)(P,{children:[(0,e.jsx)(H,{icon:(0,e.jsx)(I,{shape:"stars",size:64}),title:"T"}),(0,e.jsx)(S,{})]});export{${name} as default};`;
 
-test("barePage lets a page render without its page and header", () => {
+test("barePage lets a page render without its page and header; opened as a page, it's Linux Recording", async () => {
     const out = r.barePage(page("Q"));
-    assert.match(out, /Q=p=>\(0,e\.jsxs\)\(p\?\.bare\?e\.Fragment:P,\{children:\[p\?\.bare\?null:\(0,e\.jsx\)\(H,\{icon:/);
+    assert.match(out, /Q=p=>!p\?\.bare\?\(0,e\.jsx\)\(__medalLinuxMoved,\{\}\):\(0,e\.jsxs\)\(e\.Fragment,\{children:\[null&&\(0,e\.jsx\)\(H,\{icon:/);
+    assert.ok(out.startsWith(r.MOVED_REDIRECT));
     assert.equal(r.barePage("const a=1;"), "const a=1;");
+    // where Medal's links to the moved pages end up
+    const go = async (pathname, hash = "") => {
+        const location = {}, router = { state: { location: { pathname, hash } }, navigate: (to, o) => { router.to = [to, o.replace]; } };
+        new Function("location", "globalThis", `${r.MOVED_REDIRECT}return __medalLinuxMoved()`)(location, { dataRouter: { promise: Promise.resolve(router) } });
+        await null; await null;
+        assert.deepEqual(router.to, ["/settings/capture-hotkeys", true]);
+        return location.hash;
+    };
+    assert.equal(await go("/settings/quality", "#recording-quality"), "#/settings/capture-hotkeys#recording-quality");
+    assert.equal(await go("/settings/audio", "#audio-devices"), "#/settings/capture-hotkeys#linux-audio");
+    assert.equal(await go("/settings/audio", "#microphone"), "#/settings/capture-hotkeys#linux-audio-input");
+    assert.equal(await go("/settings/recorder-settings", "#recording-mode"), "#/settings/capture-hotkeys#recording-mode");
+    assert.equal(await go("/settings/audio"), "#/settings/capture-hotkeys#linux-audio");
 });
 
 test("recordingPage renames Capture Hotkeys and adds the other pages, or leaves code it doesn't recognise alone", () => {
@@ -484,4 +523,19 @@ test("recordingPage renames Capture Hotkeys and adds the other pages, or leaves 
     assert.ok(out.endsWith(",(0,e.jsx)(__medalLinuxPages,{})]});export{M as default};"));
     for (const p of r.RECORDING_PAGES) assert.ok(out.includes(`import("./renderer-${p}.js")`), p);
     assert.equal(r.recordingPage(page("M")), page("M"));
+});
+
+test("Recorder Settings gets a Record Desktop section with Medal's row and switch, or none without them", () => {
+    const section = 'f=()=>(0,e.jsx)(S,{header:(0,e.jsx)("div",{id:A.anchorId,children:(0,e.jsx)(H,{children:1})})}),u=(0,R.useMemo)';
+    const row = 'g=()=>(0,e.jsx)(j,{id:v.anchorId,title:(0,e.jsx)(m,{children:(0,e.jsx)(t,{...v.label})}),description:(0,e.jsx)(x,{children:(0,e.jsx)(t,{...v.description})}),handler:(0,e.jsx)(G,{className:"flex items-center gap-3",children:(0,e.jsx)(E,{checked:s??!1,onCheckedChange:a})})})';
+    const end = "k=()=>(0,e.jsxs)(P,{children:[(0,e.jsx)(M,{})]});export{k};";
+    const out = r.recorderDesktopPage(`${section},${row};${end}`);
+    assert.ok(out.includes('(0,e.jsx)(j,{id:"linux-record-desktop",title:(0,e.jsx)(m,{children:"Record Desktop"})'));
+    assert.ok(out.includes('(0,e.jsx)(E,{checked:on,onCheckedChange:v=>setDesktop(v)})'));
+    assert.ok(out.includes('key:"recordDesktop",value:v'));
+    assert.ok(out.includes(JSON.stringify(r.DESKTOP_OFF_NOTE)) && out.includes('getElementById("linux-games")'));
+    assert.ok(out.endsWith("(0,e.jsx)(M,{}),(0,e.jsx)(__medalLinuxDesktopSection,{})]});export{k};"));
+    // the Monitor section goes after it
+    assert.ok(r.recorderMonitorPage(out).endsWith("(__medalLinuxDesktopSection,{}),(0,e.jsx)(__medalLinuxMonitorSection,{})]});export{k};"));
+    assert.equal(r.recorderDesktopPage(`${section};${end}`), `${section};${end}`);
 });

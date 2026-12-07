@@ -82,6 +82,22 @@ if (process.platform === "linux") {
     };
 }
 
+// Restarting (the tray, Medal's settings, MedalMod's Restart Medal): Electron's app.relaunch() starts the new Medal
+// through Chromium's process launcher, which sets no_new_privs on it. That flag passes to everything Medal starts,
+// and with it gpu-screen-recorder's KMS capture (gsr-kms-server, which needs its file capability) records black.
+// So on Linux the restart is started from Node instead: a shell that waits for this Medal to exit, then starts the
+// new one with the same command, as app.relaunch() does when the app quits.
+if (process.platform === "linux") {
+    const { spawn } = require("child_process");
+    let relaunching = false;
+    app.relaunch = ({ args = process.argv.slice(1), execPath = process.execPath } = {}) => {
+        if (relaunching) return;
+        relaunching = true;
+        const wait = 'while kill -0 "$0" 2>/dev/null; do sleep 0.2; done; exec "$@"';
+        spawn("/bin/sh", ["-c", wait, String(process.pid), execPath, ...args], { detached: true, stdio: "ignore", cwd: process.cwd() }).unref();
+    };
+}
+
 // Medal's recorder is Windows-only; recorder.js stands in for it with gpu-screen-recorder. NO_RECORDER=1 is
 // Medal's own switch for running without a recorder.
 const recorder = process.env.NO_RECORDER ? null : require("./recorder.js");

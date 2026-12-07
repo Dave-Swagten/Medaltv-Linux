@@ -199,15 +199,20 @@ ones too.
   your desktop's global shortcuts (the GlobalShortcuts portal: KDE Plasma, GNOME and others), which may ask you to
   allow them the first time; a hotkey changed in Medal changes there too (KDE: System Settings › Shortcuts ›
   Medal). On X11 Medal grabs the keys itself.
-- **Recorder settings**: Manual capture or Recording off, and the monitor to record: a card per monitor with a live
-  preview (the first one if none is picked). Game detection shows the game you're playing and the programs you added. The Screen Recording page is hidden, as the monitor was the only thing
-  on it that works on Linux.
-- **Quality**: presets, or resolution, frame rate, bitrate, Video Encoder (GPU or CPU) and the codecs your GPU can
-  do. Under them, gpu-screen-recorder's own options: constant bitrate or constant quality, color range and audio
-  codec (kept in `~/.config/medaltv-linux/recorder.json`). A resolution as tall as the monitor records it as it is.
-- **The top bar's recorder menu** (click "Waiting for game"): pick the monitor (with previews) and microphone right
-  there, or add the game you're playing as a running program. Windows' game and desktop capture picker is turned off,
-  since Linux always records the monitor.
+- **Recorder settings**: Manual capture or Recording off; **Record Desktop** (on by default), which records all the
+  time, or turned off only while a game Medal detects is running (not every game is detected on Linux, so add yours
+  under Game detection); and the monitor to record: a card per monitor with a live preview (the first one if none is
+  picked). Game detection shows the game you're playing and the programs you added. Record Desktop and the monitor
+  are also in the top bar's menu. The Screen Recording page is hidden, as the monitor was
+  the only thing on it that works on Linux.
+- **Quality**: gpu-screen-recorder's video quality choices instead of Medal's presets: Constant bitrate (recommended
+  for replays, 40 Mbps unless you change it), or a constant quality of Medium, High, Very high or Ultra. Then
+  resolution, frame rate, bitrate (with a constant bitrate), Video Encoder (GPU or CPU) and the codecs your GPU can
+  do, and gpu-screen-recorder's color range and audio codec (kept in `~/.config/medaltv-linux/recorder.json`). A resolution as tall as the monitor records it as it is.
+- **The top bar's recorder menu** (click "Waiting for game"): pick the monitor (with previews), Record Desktop and
+  the microphone right there, or add the game you're playing as a running program. Quality, Audio source and Recorder
+  Settings open Linux Recording at that section, as do Medal's other links to those old pages. Windows' game and
+  desktop capture picker is turned off, since Linux always records the monitor.
 - **Audio**: the output (what you hear) and microphone to record, both "System default" unless you pick a device,
   or no microphone. With Separate Audio Tracks (on by default, as on Windows) a clip has three audio tracks: both
   mixed, which players play, then what you hear and your microphone on their own. Medal's player and editor list

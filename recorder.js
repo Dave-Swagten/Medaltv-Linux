@@ -353,11 +353,13 @@ function robloxPlace(log) {
 
 /** Options Medal's settings don't have */
 const GSR_FIELDS = [
-    { key: "quality", label: "Bitrate", default: "medal", choices: [
-        { value: "medal", label: "Constant: Medal's bitrate" },
-        { value: "high", label: "Constant quality: high" },
-        { value: "very_high", label: "Constant quality: very high" },
-        { value: "ultra", label: "Constant quality: ultra" },
+    // gpu-screen-recorder's video quality choices, as its own app has them; on the Quality page as cards (QUALITY_PRESETS)
+    { key: "quality", label: "Video quality", default: "medal", choices: [
+        { value: "medal", label: "Constant bitrate" },
+        { value: "medium", label: "Medium" },
+        { value: "high", label: "High" },
+        { value: "very_high", label: "Very high" },
+        { value: "ultra", label: "Ultra" },
     ] },
     { key: "colorRange", label: "Color range", default: "limited", choices: [{ value: "limited", label: "Limited" }, { value: "full", label: "Full" }] },
     { key: "audioCodec", label: "Audio codec", default: "opus", choices: [{ value: "aac", label: "AAC" }, { value: "opus", label: "Opus" }] },
@@ -672,11 +674,16 @@ function searchResults(code) {
 
 /** Our own settings on Linux Recording, as entries of Medal's settings search: [section, anchor, label, description, keywords] */
 const SEARCH_ROWS = [
+    ["Recorder Settings", "linux-record-desktop", "Record Desktop", "Record all the time, or only while a game is running",
+        ["desktop", "record desktop", "desktop recording", "always record", "only record games", "only games", "game launch", "record on game launch",
+            "screen recording on app start", "record when no game"]],
     ["Recorder Settings", "linux-monitor", "Monitor", "The monitor Medal records", ["screen", "display", "capture source", "record screen"]],
     ["Recorder Settings", "linux-games", "Game detection", "Games Medal finds, and programs you add as games",
         ["add a running program", "add game", "game not detected", "waiting for game", "Wine", "Proton", "Lutris", "Heroic", "Bottles", "Steam"]],
-    ["Quality", "linux-gpu-screen-recorder", "gpu-screen-recorder", "Bitrate, color range and audio codec",
-        ["bitrate", "quality", "constant quality", "color range", "colour range", "audio codec", "AAC", "Opus", "encoder"]],
+    ["Quality", "linux-quality-presets", "Video quality", "gpu-screen-recorder's quality presets",
+        ["preset", "quality preset", "constant bitrate", "constant quality", "medium", "high", "very high", "ultra", "bitrate", "resolution", "fps"]],
+    ["Quality", "linux-gpu-screen-recorder", "gpu-screen-recorder", "Color range and audio codec",
+        ["color range", "colour range", "audio codec", "AAC", "Opus", "encoder"]],
     ["Audio", "linux-audio-output", "Output", "What you hear, recorded in your clips", ["speakers", "headphones", "desktop audio", "game audio", "sound"]],
     ["Audio", "linux-audio-input", "Microphone", "The microphone recorded in your clips", ["mic", "input", "voice"]],
     ["Audio", "linux-audio-separate-tracks", "Separate Audio Tracks", "Your microphone and what you hear on tracks of their own",
@@ -694,10 +701,21 @@ function searchList(code) {
     return `var __medalLinuxSearchEntries=()=>${JSON.stringify(searchEntries())};` + code.replace(list, "$1...__medalLinuxSearchEntries(),");
 }
 
-/** Lets a settings page render as just its sections (`bare`), for the Recording page */
+/**
+ * Medal's links to a moved page (the top bar menu's Quality, Audio source and Recorder Settings, and others) open Linux
+ * Recording at the same section; its anchors are Medal's own, but for the audio ones, which are ours.
+ */
+const MOVED_ANCHORS = { "/settings/recorder-settings": "recording-mode", "/settings/quality": "recording-quality", "/settings/audio": "linux-audio",
+    "audio-devices": "linux-audio", microphone: "linux-audio-input" };
+// Medal's router is in memory (globalThis.dataRouter); the window's hash says which section Linux Recording scrolls to
+const MOVED_REDIRECT = `var __medalLinuxMoved=()=>{globalThis.dataRouter.promise.then(r=>{const{pathname,hash}=r.state.location,anchor=decodeURIComponent(hash.slice(1)),m=${JSON.stringify(MOVED_ANCHORS)};`
+    + `const a=m[anchor]||anchor||m[pathname]||"";location.hash="#${RECORDING_PATH}"+(a?"#"+a:"");r.navigate("${RECORDING_PATH}",{replace:!0})});return null};`;
+
+/** Lets a settings page render as just its sections (`bare`), for the Recording page; opened as a page, it's Linux Recording */
 function barePage(code) {
-    return code.replace(/([,;]\w+)=\(\)=>\(0,(\w+)\.jsxs\)\((\w+),\{children:\[(\(0,\2\.jsx\)\(\w+,\{icon:\(0,\2\.jsx\)\(\w+,\{shape:"[\w-]+",size:64)/,
-        "$1=p=>(0,$2.jsxs)(p?.bare?$2.Fragment:$3,{children:[p?.bare?null:$4");
+    const page = /([,;]\w+)=\(\)=>\(0,(\w+)\.jsxs\)\((\w+),\{children:\[(\(0,\2\.jsx\)\(\w+,\{icon:\(0,\2\.jsx\)\(\w+,\{shape:"[\w-]+",size:64)/;
+    if (!page.test(code)) return code;
+    return MOVED_REDIRECT + code.replace(page, "$1=p=>!p?.bare?(0,$2.jsx)(__medalLinuxMoved,{}):(0,$2.jsxs)($2.Fragment,{children:[null&&$4");
 }
 
 /** Capture Hotkeys as the Recording page: its title and description, then RECORDING_PAGES' sections */
@@ -712,9 +730,11 @@ function recordingPage(code) {
     const component = `var __medalLinuxPages=()=>{const[m,setM]=${R}.useState(null);`
         + `${R}.useEffect(()=>{Promise.all([${imports}]).then(setM,e=>console.error("[medal-linux] Could not load the recording settings",e))},[]);`
         // a search result's row: Medal scrolls to it before the sections have loaded, so this does once they have
-        + `${R}.useEffect(()=>{if(!m)return;let t;const go=()=>{clearInterval(t);const a=decodeURIComponent(location.hash.split("#")[2]||"");if(!a)return;let n=0;`
-        + `t=setInterval(()=>{const el=document.getElementById(a);if(el||++n>60){clearInterval(t);el?.scrollIntoView({block:"start",behavior:"smooth"})}},50)};`
-        + `go();addEventListener("hashchange",go);return()=>{clearInterval(t);removeEventListener("hashchange",go)}},[m]);`
+        + `${R}.useEffect(()=>{if(!m)return;let t;const go=()=>{clearInterval(t);clearTimeout(t);const a=decodeURIComponent(location.hash.split("#")[2]||"");if(!a)return;let n=0;`
+        + `t=setInterval(()=>{const el=document.getElementById(a);if(el||++n>60){clearInterval(t);el?.scrollIntoView({block:"start",behavior:"smooth"});`
+        // and again once the sections above it have loaded what they show
+        + `el&&(t=setTimeout(()=>el.scrollIntoView({block:"start",behavior:"smooth"}),800))}},50)};`
+        + `go();addEventListener("hashchange",go);return()=>{clearInterval(t);clearTimeout(t);removeEventListener("hashchange",go)}},[m]);`
         + `return m&&(0,${J}.jsx)(${J}.Fragment,{children:m.map((x,i)=>(0,${J}.jsx)(x.default,{bare:!0},i))})};`;
     return component + code
         .replace(title, 'title:"Linux Recording"')
@@ -729,10 +749,18 @@ const UI_PATCHES = {
     "chunks/renderer-RecorderSettings.js": [
         ["sections only on the Recording page", barePage],
         ["only the recording mode", /(\(0,(\w+)\.jsx\)\(\w+,\{\}\)),\(0,\2\.jsx\)\(\w+,\{\}\),\(0,\2\.jsx\)\(\w+,\{\}\),\(0,\2\.jsx\)\(\w+,\{\}\)\]\}\);export\{/, "$1]});export{"],
+        ["Record Desktop", recorderDesktopPage],
         ["the monitor to record", recorderMonitorPage],
         ["game detection", recorderGamesPage],
     ],
     "chunks/renderer-Quality.js": [["gpu-screen-recorder options", qualityPage], ["sections only on the Recording page", barePage]],
+    // the Bitrate list gets gpu-screen-recorder's recommended 40 Mbps (Medal's goes from 30 to 50), and its warning
+    // colors start at 50, as Medal's warning under it does on Linux (qualityPage)
+    "chunks/renderer-QualityWarningList.js": [
+        ["40 Mbps in the bitrate list", /(\w+=\w+\?\w+\(\w+\.maxBitrateMbps\):)(\w+)(;return\(0,\w+\.jsx\)\(\w+,\{label:\(0,\w+\.jsx\)\(\w+,\{children:\(0,\w+\.jsx\)\(\w+,\{id:"bitrate")/,
+            "$1[...new Set([...$2,40])].sort((a,b)=>a-b)$3"],
+        ["bitrate colors from 50 Mbps", /(\w+)=30,(\w+)=70,(\w+=\w+=>\{if\(\w+>=\2\)return"text-danger-300";if\(\w+>=\1\))/, "$1=50,$2=70,$3"],
+    ],
     // pages for what the recorder can't do: webcam/keyboard overlays, auto clipping, per-game settings
     "chunks/renderer-SettingsLayout.js": [
         hideSettingsLink("Video Overlays", "video-overlays"),
@@ -807,7 +835,7 @@ function audioPage(code) {
             + `,${x(Content, `{children:o.${list}.map(c=>${x(Item, "{value:c.value,children:c.label},c.value")})}`)}]})}`));
     const component = `var __medalLinuxAudio=()=>{const[o,setO]=${R}.useState(null);${R}.useEffect(()=>{MedalIPC.sendRecorderWSRequest("linuxAudioOptions",{}).then(r=>r&&setO(r))},[]);`
         + `if(!o)return null;const change=(k,v)=>{setO({...o,values:{...o.values,[k]:v}});MedalIPC.sendRecorderWSRequest("linuxSetAudioOption",{key:k,value:v}).then(r=>r&&setO(r))};`
-        + `return(0,${J}.jsxs)(${Section},{id:"linux-audio",header:${x(Header, '{children:"Recording"}')},children:[`
+        + `return(0,${J}.jsxs)(${Section},{id:"linux-audio",header:${x(Header, '{children:"Audio"}')},children:[`
         + pick("output", "outputs", "Output", "What you hear. System default follows your desktop's sound settings.") + ","
         + pick("input", "inputs", "Microphone", "The microphone to record. System default follows your desktop's sound settings.") + ","
         + setting("linux-audio-separate-tracks", "Separate Audio Tracks",
@@ -820,7 +848,8 @@ function audioPage(code) {
 /**
  * The top bar's recorder menu (click "Waiting for game"): Video capture source (Windows' game or desktop capture) becomes
  * the monitor to record, and Microphone source (Windows' devices) the microphone the recorder records, both the
- * recorder's own choices. The "waiting for game" box no longer opens Windows' game and desktop picker.
+ * recorder's own choices. Under Monitor, Record Desktop (as on Linux Recording). The "waiting for game" box no longer
+ * opens Windows' game and desktop picker.
  */
 function statusMenu(code) {
     // Medal's names: the menu, its capture source and microphone rows, and the row, icon, label and select components
@@ -830,6 +859,8 @@ function statusMenu(code) {
     const select = code.match(/handler:\w+&&\(0,(\w+)\.jsxs\)\((\w+),\{className:\w+\?"w-44":"w-32",children:\[\(0,\1\.jsxs\)\((\w+),\{value:\w+\?\w+:\w+,onValueChange:\w+,children:\[\(0,\1\.jsx\)\((\w+),\{id:\w+,"aria-label":.{0,200}?,className:"h-8 w-full",children:\(0,\1\.jsx\)\((\w+),\{className:"text-xs"/);
     const items = code.match(/\(0,\w+\.jsxs\)\((\w+),\{className:"min-w-max whitespace-nowrap",side:"bottom",sideOffset:6,align:"end",children:\[\(0,\w+\.jsx\)\((\w+),\{className:"text-xs",value:/);
     const react = code.match(/\(0,(\w+)\.useState\)\(!1\),\w+=\w+\(\),\w+=\w+==="Auto"/);
+    // Medal's switch, as its auto-clip row uses it; without it, no Record Desktop row
+    const toggle = code.match(/handler:\(0,\w+\.jsx\)\((\w+),\{checked:\w+\?\?!1,onCheckedChange:\w+=>\w+\(\w+,\{from:"navBar-autoClip"\}\)/);
     // the waiting box, after which goes "Add a running program"; the menu gives it onClose
     const waiting = /(=\(\{onOpenCaptureSource:\w+)(\}\)=>\{const\{activeGames:(\w+),currentPlayingGame:\w+\}=\w+\(\),\{value:\w+\}=\w+\(\w+\.RecordingEnabled\),\w+=)\w+\(\)([^;]*;return \3\.length===0\?)(\(0,\w+\.jsx\)\(\w+,\{onClick:[^{}]*?className:\w+\([^()]*\)\}\))/;
     if (!menu || !mic || mic[1] !== menu[3] || !row || !select || !items || !react || !waiting.test(code)) return code;
@@ -850,6 +881,15 @@ function statusMenu(code) {
     const components = selectRow("__medalLinuxMonitor", "screen-recording-filled", "Monitor", "linuxRecorderOptions", "linuxSetRecorderOption", "monitor",
         `(o.fields.find(f=>f.key==="monitor")||{choices:[]}).choices`, true)
         + selectRow("__medalLinuxMic", "microphone-filled", "Microphone", "linuxAudioOptions", "linuxSetAudioOption", "input", "o.inputs");
+    // Record Desktop: the same switch as on Linux Recording; off, a note that not every game is detected
+    const desktop = toggle ? `var __medalLinuxDesktop=()=>{const[o,setO]=${R}.useState(null);`
+        + `${DESKTOP_SYNC(R)}if(!o)return null;`
+        + `const on=o.values.recordDesktop!==!1;`
+        + `const change=v=>{setO({...o,values:{...o.values,recordDesktop:v}});MedalIPC.sendRecorderWSRequest("linuxSetRecorderOption",{key:"recordDesktop",value:v}).then(r=>{r&&setO(r);dispatchEvent(new Event("medal-linux-record-desktop"))})};`
+        + `return(0,${J}.jsxs)("div",{className:"flex flex-col gap-1",children:[`
+        + x(Row, `{label:(0,${J}.jsxs)("div",{className:"flex items-center gap-1 overflow-hidden",children:[${x(Icon, '{shape:"recording-filled",size:20,className:"text-foreground-0"}')},${x(Label, '{className:"whitespace-normal",children:"Record Desktop"}')}]}),`
+            + `handler:${x(toggle[1], '{checked:on,onCheckedChange:change}')}}`)
+        + `,!on&&${x('"span"', `{className:"px-1 text-xs text-foreground-300",children:${JSON.stringify(DESKTOP_OFF_NOTE)}}`)}]})};` : "";
     // "Add a running program": opens Game detection on Linux Recording with its list of running programs
     const addProgram = `var __medalLinuxAddProgram=({onClose})=>(0,${J}.jsxs)("button",{type:"button",onClick:()=>{globalThis.__medalLinuxOpenAdd=!0;`
         + `dispatchEvent(new Event("medal-linux-add-program"));location.hash="#/settings/capture-hotkeys#linux-games";onClose?.()},`
@@ -860,16 +900,54 @@ function statusMenu(code) {
         + `${x(Icon, '{shape:"chevron-right",size:18,className:"ml-auto text-foreground-300"}')}]});`;
     const [, onClose, onOpen] = whole.match(/\{category:\w+,onClose:(\w+),onOpenCaptureSource:(\w+)\}/);
     const newMenu = whole
-        .replace(new RegExp(`\\(0,${J}\\.jsx\\)\\(${Source},\\{category:\\w+,onOpenCaptureSource:\\w+\\}\\)`), x("__medalLinuxMonitor", "{}"))
+        .replace(new RegExp(`\\(0,${J}\\.jsx\\)\\(${Source},\\{category:\\w+,onOpenCaptureSource:\\w+\\}\\)`), x("__medalLinuxMonitor", "{}") + (desktop ? `,${x("__medalLinuxDesktop", "{}")}` : ""))
         .replace(`(0,${J}.jsx)(${Mic},{})`, x("__medalLinuxMic", "{}"))
         .replace(new RegExp(`(\\(0,${J}\\.jsx\\)\\(\\w+,\\{onOpenCaptureSource:${onOpen})\\}\\)`), `$1,onClose:${onClose}})`);
     // as Medal does for café guests: the box only says it's waiting, and there's no Add Game card
-    return components + addProgram + code.replace(whole, newMenu)
+    return components + desktop + addProgram + code.replace(whole, newMenu)
         .replace(waiting, `$1,onClose:__medalLinuxClose$2!0$4(0,${J}.jsxs)("div",{className:"flex flex-col gap-2",children:[$5,${x("__medalLinuxAddProgram", "{onClose:__medalLinuxClose}")}]})`);
 }
 
+/** Not every game is detected on Linux: shown with Record Desktop off, in Linux Recording and the top bar menu */
+/** Record Desktop's switches (page and menu) load the recorder's options, and again when the other one changes it */
+const DESKTOP_SYNC = R => `${R}.useEffect(()=>{const load=()=>MedalIPC.sendRecorderWSRequest("linuxRecorderOptions",{}).then(r=>r&&setO(r));load();`
+    + `addEventListener("medal-linux-record-desktop",load);return()=>removeEventListener("medal-linux-record-desktop",load)},[]);`;
+const DESKTOP_OFF_NOTE = "Not every game is detected on Linux. Make sure yours is under Game detection (Add a running program), or it won't be recorded.";
+
 /**
- * Recorder Settings gets a Monitor section after Recording Mode: a card per monitor showing what it shows (refreshed
+ * Recorder Settings gets a Record Desktop section right after Recording Mode: a row with Medal's switch. On (the default),
+ * the recorder runs all the time; off, only while a game is detected, with a note that not every game is, and a button
+ * to Game detection. Without Medal's row and switch, there's no section.
+ */
+function recorderDesktopPage(code) {
+    const end = /\(0,(\w+)\.jsx\)\((\w+),\{\}\)\]\}\);export\{/;
+    const section = code.match(/\(0,\w+\.jsx\)\((\w+),\{header:\(0,\w+\.jsx\)\("div",\{id:\w+\.anchorId,children:\(0,\w+\.jsx\)\((\w+),\{children:/);
+    const react = code.match(/\(0,(\w+)\.useMemo\)/);
+    // Medal's settings row and switch, as its own switch rows on this page use them
+    const row = code.match(/\(0,\w+\.jsx\)\((\w+),\{id:\w+\.anchorId,title:\(0,\w+\.jsx\)\((\w+),\{children:\(0,\w+\.jsx\)\(\w+,\{\.\.\.\w+\.label\}\)\}\),description:\(0,\w+\.jsx\)\((\w+),\{children:\(0,\w+\.jsx\)\(\w+,\{\.\.\.\w+\.description\}\)\}\),handler:\(0,\w+\.jsx\)\((\w+),\{className:"flex items-center gap-3",children:\(0,\w+\.jsx\)\((\w+),\{checked:/);
+    const J = code.match(end)?.[1];
+    if (!J || !section || !react || !row) return code;
+    const [, Section, Header] = section, [, R] = react, [, Row, Title, Desc, Handler, Switch] = row;
+    const x = (type, props) => `(0,${J}.jsx)(${type},${props})`;
+    const note = `(0,${J}.jsxs)("div",{className:"flex items-center gap-3 rounded-lg bg-neutral-0/4 p-3",children:[`
+        + `${x('"span"', `{className:"text-sm text-foreground-300",children:${JSON.stringify(DESKTOP_OFF_NOTE)}}`)},`
+        + `${x('"button"', `{type:"button",onClick:()=>document.getElementById("linux-games")?.scrollIntoView({behavior:"smooth",block:"start"}),`
+            + `className:"ml-auto shrink-0 cursor-pointer rounded-md bg-neutral-0/8 px-3 py-1.5 text-sm text-foreground-0 hover:bg-neutral-0/16",children:"Game detection"}`)}]})`;
+    const component = `var __medalLinuxDesktopSection=()=>{const[o,setO]=${R}.useState(null);`
+        + `${DESKTOP_SYNC(R)}if(!o)return null;`
+        + `const on=o.values.recordDesktop!==!1;`
+        + `const setDesktop=v=>{setO({...o,values:{...o.values,recordDesktop:v}});MedalIPC.sendRecorderWSRequest("linuxSetRecorderOption",{key:"recordDesktop",value:v}).then(r=>{r&&setO(r);dispatchEvent(new Event("medal-linux-record-desktop"))})};`
+        + `return ${x(Section, `{header:${x('"div"', `{id:"linux-record-desktop-section",children:${x(Header, '{children:"Record Desktop"}')}}`)},`
+        + `children:(0,${J}.jsxs)("div",{className:"flex flex-col gap-3",children:[`
+        + x(Row, `{id:"linux-record-desktop",title:${x(Title, '{children:"Record Desktop"}')},`
+            + `description:${x(Desc, '{children:"Records all the time, so you can also clip the desktop and games Medal doesn\'t detect. Turn it off to record only while a game Medal detects is running."}')},`
+            + `handler:${x(Handler, `{className:"flex items-center gap-3",children:${x(Switch, '{checked:on,onCheckedChange:v=>setDesktop(v)}')}}`)}}`)
+        + `,!on&&${note}]})}`)}};`;
+    return component + code.replace(end, `(0,$1.jsx)($2,{}),(0,$1.jsx)(__medalLinuxDesktopSection,{})]});export{`);
+}
+
+/**
+ * Recorder Settings gets a Monitor section (after Record Desktop): a card per monitor showing what it shows (refreshed
  * every few seconds while the page is open); clicking one records that monitor. It's Medal's MonitorDeviceName, as on
  * the Screen Recording page it replaces, and the same as the top bar menu's Monitor.
  */
@@ -961,22 +1039,73 @@ function recorderGamesPage(code) {
     return component + code.replace(end, `$1,(0,$2.jsx)(__medalLinuxGamesSection,{})]});export{`);
 }
 
-/** The Quality page with gpu-screen-recorder's options, which it gets from and saves to the recorder */
+/**
+ * The Quality page's presets: gpu-screen-recorder's video quality choices instead of Medal's (Low, Standard, High,
+ * Custom). Its own app recommends a constant bitrate for replays, which "medal" is: the Bitrate below, 40 Mbps unless
+ * changed. The others keep a constant quality, so a clip's size follows what's on screen.
+ */
+const QUALITY_PRESETS = [
+    { value: "medal", title: "Constant bitrate", tag: "Recommended", description: "The bitrate below, a steady size. Best for replays." },
+    { value: "medium", title: "Medium", description: "Constant quality, the smallest clips" },
+    { value: "high", title: "High", description: "Constant quality, smaller clips" },
+    { value: "very_high", title: "Very high", description: "Constant quality, sharp in motion" },
+    { value: "ultra", title: "Ultra", description: "Constant quality, the largest clips" },
+];
+
+/** A clip's size at a constant bitrate (Mbps), for each clip length of Medal's Hotkeys setting: "about 300 MB per 1-minute clip" */
+function clipSizes(mbps, hotkeySetting) {
+    const size = mb => mb >= 1000 ? `${(mb / 1000).toFixed(1).replace(/\.0$/, "")} GB` : `${Math.round(mb)} MB`;
+    const lengths = [...new Set(hotkeys({ Hotkeys: hotkeySetting }).map(k => clipLength(k.action)).filter(n => n !== null))].sort((a, b) => a - b);
+    if (!lengths.length) return `about ${size(mbps * 60 / 8)} per minute of clip`;
+    return lengths.map(l => `about ${size(mbps * l / 8)} per ${l % 60 === 0 ? `${l / 60}-minute` : `${l}-second`} clip`).join(", ");
+}
+const CLIP_SIZES = `var __medalLinuxClipSizes=(()=>{const hotkeys=${hotkeys},clipLength=${clipLength};return ${clipSizes}})();`;
+
+/**
+ * The Quality page with gpu-screen-recorder's options, which it gets from and saves to the recorder: its quality presets
+ * in place of Medal's, with Resolution and FPS always shown (Bitrate with a constant bitrate), and under the encoder
+ * and codec, its color range and audio codec. Medal warns of a bitrate from 50 Mbps, not 30, as 40 is the recommended one.
+ */
 function qualityPage(code) {
     // names in the minified page: React, the JSX runtime, Medal's select with its label and option components
     const react = code.match(/var (\w+)=\w+\(\w+\(\)\),(\w+)=\w+\(\),\w+=\["H264"\]/);
     const select = code.match(/\(0,\w+\.jsx\)\((\w+),\{label:\(0,\w+\.jsx\)\((\w+),\{children:\(0,\w+\.jsx\)\(\w+,\{id:"codec"/);
     const option = code.match(/\.map\(\(\w+,\w+\)=>\(0,\w+\.jsx\)\((\w+),\{value:\w+,children:\w+\},`codec-setting-option/);
     const row = /children:\[\(0,(\w+)\.jsx\)\((\w+),\{\}\),\(0,\1\.jsx\)\(\w+,\{\}\),\(0,\1\.jsx\)\((\w+),\{\}\)\]\}\)\]\}\)/;
-    if (!react || !select || !option || !row.test(code)) return code;
+    const presets = /\(0,([\w$]+)\.jsx\)\([\w$]+,\{selectedPreset:[\w$]+\}\),\(0,\1\.jsxs\)\("div",\{className:"flex flex-col gap-3",children:\[[\w$]+==="custom"&&\(0,\1\.jsxs\)\("div",\{className:"flex flex-wrap gap-4",children:\[\(0,\1\.jsx\)\(([\w$]+),\{\}\),\(0,\1\.jsx\)\(([\w$]+),\{\}\),\(0,\1\.jsx\)\(([\w$]+),\{\}\)\]\}\),/;
+    // Medal's Hotkeys setting too, for the clip lengths
+    const keys = /(=\[[\w$]+\.RecordingPreset,[\w$]+\.AutoUploadOption,[\w$]+\.Resolution,[\w$]+\.TargetFPS,[\w$]+\.Bitrate)\]/;
+    const settings = code.match(/\{values:([\w$]+)\}=[\w$]+\([\w$]+\),[\w$]+=\1\[[\w$]+\.RecordingPreset\]/);
+    const values = code.match(/,([\w$]+)=[\w$]+\[[\w$]+\.Resolution\],([\w$]+)=[\w$]+\[[\w$]+\.TargetFPS\],([\w$]+)=[\w$]+\[[\w$]+\.Bitrate\]/);
+    if (!react || !select || !option || !values || !settings || !keys.test(code) || !row.test(code) || !presets.test(code)) return code;
     const [, R, J] = react, [, Select, Label] = select, [, Option] = option;
+    const xs = (type, props) => `(0,${J}.jsxs)(${type},${props})`, x = (type, props) => `(0,${J}.jsx)(${type},${props})`;
+    const tag = x('"span"', '{className:"rounded bg-success-500/20 px-1.5 py-0.5 text-xs text-success-500",children:p.tag}');
+    const title = xs('"span"', `{className:"flex flex-wrap items-center gap-x-2 gap-y-1 text-base font-medium text-foreground-0",children:[p.title,p.tag&&${tag}]}`);
+    const description = x('"span"', '{className:"text-sm text-foreground-300",children:p.description}');
+    const card = `p=>` + xs('"button"', `{type:"button",onClick:()=>pick(p.value),className:"flex cursor-pointer flex-col gap-1 rounded-lg border-2 p-3 text-left "`
+        + `+(p.value===q?"border-success-500 bg-neutral-0/8":"border-stroke-0/16 hover:border-stroke-0/32"),children:[${title},${description}]},p.value`);
+    // what the pick records: with a constant bitrate the size of a clip of each hotkey's length, otherwise that it follows the screen
+    const summary = '[res?.height&&res.height+"p",fps&&fps+" FPS",q==="medal"?(rate?rate+" Mbps: "+__medalLinuxClipSizes(rate,hotkeys):"constant bitrate")'
+        + ':"constant quality: the size follows what\'s on screen, smaller on a calm desktop and bigger in fast action"].filter(Boolean).join(" · ")';
+    const presetsComponent = `var __medalLinuxPresets=({fields:[Res,Fps,Rate],res,fps,rate,hotkeys})=>{const[o,setO]=${R}.useState(null);`
+        + `${R}.useEffect(()=>{MedalIPC.sendRecorderWSRequest("linuxRecorderOptions",{}).then(r=>r&&setO(r))},[]);if(!o)return null;const q=o.values.quality;`
+        + `const pick=v=>{if(v===q)return;setO({...o,values:{...o.values,quality:v}});MedalIPC.bulkUpdateSettings({RecordingPreset:"custom"},{from:"settings/recorder"});`
+        + `MedalIPC.sendRecorderWSRequest("linuxSetRecorderOption",{key:"quality",value:v}).then(r=>r&&setO(r))};`
+        + `return ${xs('"div"', `{id:"linux-quality-presets",className:"flex flex-col gap-3",children:[${x('"div"', `{className:"grid grid-cols-5 gap-3",children:${JSON.stringify(QUALITY_PRESETS)}.map(${card})}`)},`
+        + `${x('"span"', `{className:"text-sm text-foreground-300",children:${summary}}`)},`
+        + `${xs('"div"', `{className:"flex flex-wrap gap-4",children:[${x("Res", "{}")},${x("Fps", "{}")},q==="medal"&&${x("Rate", "{}")}]}`)}]}`)}};`;
     // the monitor is on Recorder Settings (recorderMonitorPage)
     const component = `var __medalLinuxGsr=()=>{const[o,setO]=${R}.useState(null);${R}.useEffect(()=>{MedalIPC.sendRecorderWSRequest("linuxRecorderOptions",{}).then(r=>r&&setO(r))},[]);`
         + `if(!o)return null;const change=(k,v)=>{setO({...o,values:{...o.values,[k]:v}});MedalIPC.sendRecorderWSRequest("linuxSetRecorderOption",{key:k,value:v}).then(r=>r&&setO(r))};`
         + `return(0,${J}.jsxs)("div",{id:"linux-gpu-screen-recorder",className:"flex flex-col gap-3",children:[(0,${J}.jsx)("div",{className:"text-sm font-medium",children:"gpu-screen-recorder"}),`
-        + `(0,${J}.jsx)("div",{className:"flex flex-wrap gap-4",children:o.fields.filter(f=>f.key!=="monitor").map(f=>(0,${J}.jsx)(${Select},{label:(0,${J}.jsx)(${Label},{children:f.label}),value:o.values[f.key],onChange:v=>change(f.key,v),className:"w-60",`
+        + `(0,${J}.jsx)("div",{className:"flex flex-wrap gap-4",children:o.fields.filter(f=>f.key!=="monitor"&&f.key!=="quality").map(f=>(0,${J}.jsx)(${Select},{label:(0,${J}.jsx)(${Label},{children:f.label}),value:o.values[f.key],onChange:v=>change(f.key,v),className:"w-60",`
         + `children:f.choices.map(c=>(0,${J}.jsx)(${Option},{value:c.value,children:c.label},c.value))},f.key))})]})};`;
-    return component + code.replace(row, `children:[(0,$1.jsx)($2,{}),(0,$1.jsx)($3,{})]}),(0,$1.jsx)(__medalLinuxGsr,{})]})`);
+    return CLIP_SIZES + presetsComponent + component + code
+        .replace(keys, '$1,"Hotkeys"]')
+        .replace(presets, `(0,$1.jsx)(__medalLinuxPresets,{fields:[$2,$3,$4],res:${values[1]},fps:${values[2]},rate:${values[3]},hotkeys:${settings[1]}.Hotkeys}),(0,$1.jsxs)("div",{className:"flex flex-col gap-3",children:[`)
+        .replace(/(\w+=1440,\w+=120,\w+=)30,/, "$150,")
+        .replace(row, `children:[(0,$1.jsx)($2,{}),(0,$1.jsx)($3,{})]}),(0,$1.jsx)(__medalLinuxGsr,{})]})`);
 }
 
 // --- the recorder, in Medal's main process ---
@@ -1052,7 +1181,10 @@ function install() {
         if (!send({ id, method, params })) { pending.delete(id); reject(new Error("not connected to Medal")); }
     });
 
-    const recording = () => !!ws && medal.RecordingEnabled !== false;
+    // Record Desktop (Linux Recording › Monitor, on by default): off, gpu-screen-recorder only runs while a game is
+    // detected, and starts and stops with it
+    const recordDesktop = () => options.recordDesktop !== false;
+    const recording = () => !!ws && medal.RecordingEnabled !== false && (recordDesktop() || !!game);
 
     function startGsr() {
         if (!medal.ClipFolder) return;
@@ -1061,6 +1193,7 @@ function install() {
         fs.mkdirSync(outputDir, { recursive: true });
         const how = gsrCommand();
         if (!how) return warn("gpu-screen-recorder is not installed; run install.sh again to install it");
+        warnNoNewPrivs();
         fs.mkdirSync(how.socketDir, { recursive: true });
         const socket = path.join(how.socketDir, `medaltv-gsr-${process.pid}.sock`);
         const args = [...how.pre, ...gsrArgs(medal, options, { outputDir, ipcSocket: socket, monitors: screens, audio: devices })];
@@ -1091,6 +1224,20 @@ function install() {
             recorderStopped();
             setTimeout(() => { if (!gsr && recording()) { gsrRunning = ""; startGsr(); } }, 5000);
         });
+    }
+
+    // Started with no_new_privs (by Electron's app.relaunch(), which loader.js replaces, or by a sandboxing launcher),
+    // Medal passes it on to gpu-screen-recorder, whose KMS capture then gets no picture: every clip is black. It
+    // can't be undone from inside Medal, so say so once.
+    let warnedNoNewPrivs = false;
+    function warnNoNewPrivs() {
+        if (warnedNoNewPrivs) return;
+        warnedNoNewPrivs = true;
+        let status = "";
+        try { status = fs.readFileSync("/proc/self/status", "utf8"); } catch { return; }
+        if (!/^NoNewPrivs:\s*1$/m.test(status)) return;
+        warn("Medal was started with no_new_privs; gpu-screen-recorder's screen capture will record black");
+        problemNotice("Clips will be black", "Medal was started in a way that stops it from recording your screen. Quit Medal from the tray and start it again from your app menu.");
     }
 
     /** Resolves when the recorder that was stopped last has exited */
@@ -1236,6 +1383,11 @@ function install() {
     });
 
     async function clip(seconds) {
+        if (!gsr && !recordDesktop() && !game && medal.RecordingEnabled !== false) {
+            log("clip hotkey: not recording, Record Desktop is off and no game is running");
+            problemNotice("Not recording", "Record Desktop is off, so Medal only records while you play a game it detects. Turn it on in Settings › Linux Recording to clip anything.");
+            return;
+        }
         clipSound().catch(() => {});
         const tracks = gsrTracks;
         const file = await saveReplay(seconds);
@@ -1394,13 +1546,20 @@ function install() {
         startGsr();
         return { ...(devices ?? audioDevices("")), values: audioOptions(options, devices) };
     }
-    const optionValues = () => gsrOptions(options, fields);
+    const optionValues = () => ({ ...gsrOptions(options, fields), recordDesktop: recordDesktop() });
     async function recorderOptions() {
         await findMonitors();
         if (!screens.length) return { fields, values: optionValues() };
         return { fields: [monitorField(screens), ...fields], values: { monitor: captureTarget(medal.MonitorDeviceName, screens), ...optionValues() } };
     }
     async function setRecorderOption({ key, value } = {}) {
+        if (key === "recordDesktop") {
+            if (typeof value !== "boolean") return null;
+            saveOptions({ ...options, recordDesktop: value });
+            log(value ? "Record Desktop on: recording all the time" : "Record Desktop off: recording only while a game runs");
+            startGsr();
+            return recorderOptions();
+        }
         if (key === "monitor") {
             await findMonitors();
             const update = ipcMain._invokeHandlers?.get("setting:updateBulk");
@@ -1577,6 +1736,7 @@ function install() {
             const ended = game;
             game = null;
             log(`game ended: ${ended.categoryName}`);
+            if (!recordDesktop()) startGsr(); // stops it
             await call("gameState", { contexts: [], sessionId: ended.sessionId }).catch(() => {});
             await call("gameEnded", { categoryId: ended.categoryId, categoryName: ended.categoryName }).catch(() => {});
         }
@@ -1589,6 +1749,7 @@ function install() {
             const categoryName = found.categoryName ?? info?.(categoryId)?.categoryName ?? found.name;
             game = { ...found, categoryId, categoryName, sessionId: randomUUID() };
             log(`game started: ${categoryName} (${found.key}, Medal ${categoryId})`);
+            if (!recordDesktop()) startGsr();
             await call("gameStarted", { categoryId, categoryName }).catch(e => warn("gameStarted:", e.message));
             if (game.known === "roblox") await checkRoblox(true);
             else await call("gameState", { sessionId: game.sessionId, contexts: gameContexts() }).catch(e => warn("gameState:", e.message));
@@ -1767,7 +1928,7 @@ function install() {
 }
 
 module.exports = {
-    HOOK, PATCHES, hideIds, barePage, recordingPage, RECORDING_PAGES, searchResults, searchList, searchEntries, SEARCH_ROWS, recorderGamesPage, programName, flatpakApp, programWords, programGames, pickablePrograms, robloxPlace, robloxPlayerLog, macApp, KNOWN_GAMES, winePath, gameFolderNames, sameGame, wineGames, libraryTitles, libraryInstalls, bottlesPrograms, WINE_HELPERS, monitorField, recorderMonitorPage, statusMenu, otherRecorders, otherRecordersText, exposeGameLookup, robloxSubgame, vdfValues, steamAppId, UI_PATCHES, GSR_FIELDS, patchRecorder, qualityPage, applySettings, hotkeys, clipLength, accelerator,
+    HOOK, PATCHES, hideIds, barePage, recordingPage, RECORDING_PAGES, searchResults, searchList, searchEntries, SEARCH_ROWS, recorderGamesPage, programName, flatpakApp, programWords, programGames, pickablePrograms, robloxPlace, robloxPlayerLog, macApp, KNOWN_GAMES, winePath, gameFolderNames, sameGame, wineGames, libraryTitles, libraryInstalls, bottlesPrograms, WINE_HELPERS, monitorField, MOVED_REDIRECT, QUALITY_PRESETS, clipSizes, recorderDesktopPage, recorderMonitorPage, DESKTOP_OFF_NOTE, statusMenu, otherRecorders, otherRecordersText, exposeGameLookup, robloxSubgame, vdfValues, steamAppId, UI_PATCHES, GSR_FIELDS, patchRecorder, qualityPage, applySettings, hotkeys, clipLength, accelerator,
     keyName, heldModifiers, gsrOptions, gsrArgs, audioDevices, audioOptions, audioTracks, titleTracksArgs, TRACK_TITLES, audioPage, monitors, activeDisplays, captureTarget, medalResolution, medalDefaults,
     medalCodecs, install,
 };
