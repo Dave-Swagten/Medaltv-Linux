@@ -417,9 +417,101 @@ function audioTracks({ output, input, separateTracks }) {
     return separateTracks ? [both, output, input] : [both];
 }
 
-/** ffmpeg arguments that title a clip's audio tracks for Medal, without encoding anything again */
-function titleTracksArgs(input, output, count = TRACK_TITLES.length) {
-    const args = ["-v", "error", "-y", "-i", input, "-map", "0", "-c", "copy"];
+/**
+ * The avcC header of an MP4's first H.264 track, as stored (ffprobe shows one it already corrected from the stream),
+ * and where in the file it is: the first sample description's, the one Medal's editor decodes with.
+ * `read(position, length)` returns that part of the file. null if there's none.
+ */
+function mp4Avcc(read, size) {
+    const box = (pos, end) => {
+        const h = read(pos, 16);
+        if (h.length < 8) return null;
+        let len = h.readUInt32BE(0), head = 8;
+        if (len === 1) { len = Number(h.readBigUInt64BE(8)); head = 16; } else if (len === 0) len = end - pos;
+        return len >= head && pos + len <= end ? { type: h.toString("latin1", 4, 8), pos, len, head } : null;
+    };
+    const find = (pos, end, path) => {
+        for (let b; pos < end && (b = box(pos, end)); pos += b.len) {
+            if (b.type !== path[0]) continue;
+            if (path.length === 1) return b;
+            // stsd has 8 bytes of its own before its entries, avc1 78 (a visual sample entry)
+            const skip = { stsd: 8, avc1: 78 }[b.type] ?? 0;
+            const found = find(b.pos + b.head + skip, b.pos + b.len, path.slice(1));
+            if (found) return found;
+        }
+        return null;
+    };
+    const avcc = find(0, size, ["moov", "trak", "mdia", "minf", "stbl", "stsd", "avc1", "avcC"]);
+    return avcc ? { pos: avcc.pos + avcc.head, data: read(avcc.pos + avcc.head, avcc.len - avcc.head) } : null;
+}
+
+/** The SPS and PPS (NAL units 7 and 8) of an H.264 avcC header, and its NAL length size; null if it isn't one */
+function avccSets(avcc) {
+    if (avcc.length < 7 || avcc[0] !== 1) return null;
+    const sets = [];
+    let o = 5;
+    for (const count of [() => avcc[o++] & 31, () => avcc[o++]]) {
+        for (let n = count(); n > 0 && o + 2 <= avcc.length; n--) {
+            const len = avcc.readUInt16BE(o);
+            sets.push(avcc.subarray(o + 2, o + 2 + len));
+            o += 2 + len;
+        }
+    }
+    return { sets, lengthSize: (avcc[4] & 3) + 1, end: o };
+}
+
+/** The SPS and PPS a length-prefixed H.264 packet carries before its first slice */
+function packetSets(packet, lengthSize = 4) {
+    const sets = [];
+    for (let o = 0; o + lengthSize <= packet.length;) {
+        const len = packet.readUIntBE(o, lengthSize), nal = packet.subarray(o + lengthSize, o + lengthSize + len);
+        const type = nal[0] & 31;
+        if (type === 7 || type === 8) sets.push(nal);
+        if (type === 1 || type === 5 || !len) break;
+        o += lengthSize + len;
+    }
+    return sets;
+}
+
+/**
+ * Whether an H.264 clip's MP4 header (avcC) disagrees with the SPS/PPS in its stream. gpu-screen-recorder's VAAPI
+ * encoder can write a header that doesn't match what it then encodes: players use the stream's own and play the
+ * clip fine, but Medal's editor decodes with the header, so its GPU decoder renders green garbage.
+ */
+function headerMismatch(avcc, packet) {
+    const header = avccSets(avcc);
+    if (!header) return false;
+    const inBand = packetSets(packet, header.lengthSize);
+    return inBand.length > 0 && !inBand.every(n => header.sets.some(h => h.equals(n)));
+}
+
+/**
+ * An avcC header rebuilt with the SPS and PPS of the stream's first packet, laid out as the one it replaces (see
+ * headerMismatch). ffmpeg can't do this: its extract_extradata adds the right header as a second sample description
+ * and keeps the wrong one first, which Medal's editor still decodes with. null if the packet has no SPS or PPS.
+ */
+function rebuiltAvcc(avcc, packet) {
+    const header = avccSets(avcc);
+    if (!header) return null;
+    const sets = packetSets(packet, header.lengthSize);
+    const sps = sets.filter(n => (n[0] & 31) === 7), pps = sets.filter(n => (n[0] & 31) === 8);
+    if (!sps.length || !pps.length || sps[0].length < 4) return null;
+    const list = nals => nals.flatMap(n => { const len = Buffer.alloc(2); len.writeUInt16BE(n.length); return [len, n]; });
+    return Buffer.concat([Buffer.from([1, sps[0][1], sps[0][2], sps[0][3], avcc[4]]), Buffer.from([0xe0 | sps.length]), ...list(sps),
+        Buffer.from([pps.length]), ...list(pps), avcc.subarray(header.end)]);
+}
+
+/**
+ * ffmpeg arguments that rebuild a clip's H.264 header from its stream. Run twice when rebuiltAvcc's header has another
+ * length (constant quality): the first run adds it as a second sample description, the second puts it first.
+ */
+function rebuildHeaderArgs(input, output, titles = 0) {
+    return titleTracksArgs(input, output, titles, ["-bsf:v", "h264_mp4toannexb,extract_extradata"]);
+}
+
+/** ffmpeg arguments that title a clip's audio tracks for Medal's editor, without encoding anything again */
+function titleTracksArgs(input, output, count = TRACK_TITLES.length, extra = []) {
+    const args = ["-v", "error", "-y", "-i", input, "-map", "0", "-c", "copy", ...extra];
     for (let i = 0; i < count; i++) {
         args.push(`-metadata:s:a:${i}`, `title=${TRACK_TITLES[i]}`, `-disposition:a:${i}`, i === 0 ? "default" : "0");
     }
@@ -742,6 +834,41 @@ function recordingPage(code) {
         .replace(end, `,(0,${J}.jsx)(__medalLinuxPages,{})]});export{`);
 }
 
+/**
+ * Medal's video editor renders at 10–25 Mbps, 15 by default, less than a 40 Mbps clip. Its Bitrate list also gets
+ * steps up to the clip's own bitrate (the highest of the editor's videos: their video stream's, or their size over
+ * their length), plus that one, and starts at the clip's bitrate, or the step below it. The default stays 15 for
+ * clips below it. The editor's engine is the one its element hands out when the render options open (the chunk's
+ * own copy of Rendley stays empty), so that's where the clip's bitrate is read, into __medalLinuxClipRate.
+ */
+const EDITOR_RATES = "__medalLinuxRates";
+function editorBitrates(code) {
+    const def = /(BITRATE_OPTIONS=\[\{value:1e7,label:"10"\}[^\]]*\])/;
+    const engine = /(const (\w+)=\(await \w+\.getEngine\(\)\)\.getInstance\(\),)(\w+=\2\.getDisplay\(\),\w+=\2\.getSettings\(\))/;
+    const pick = /(const (\w+)=)BITRATE_OPTIONS\.find\((\w+)=>\3\.value===(\w+)\.bitrate\)\?\.value\|\|15e6;/;
+    if (!def.test(code) || !engine.test(code) || !pick.test(code)) return code;
+    const clipRate = "__medalLinuxClipRateOf=e=>{let m=0;try{for(const d of Object.values(e.getLibrary().media??{})){if(d?.type!==\"video\")continue;" +
+        "const v=d.metadata?.streams?.find(s=>s.type===\"video\")?.bitrate;m=Math.max(m,v>0?v/1e6:d.size>0&&d.duration>0?d.size*8/d.duration/1e6:0)}}catch{}return m}";
+    const rates = `${EDITOR_RATES}=o=>{const c=Math.round(globalThis.__medalLinuxClipRate||0),` +
+        `v=[...new Set([...o.map(x=>x.value/1e6),30,40,50,60,80,100,...(c>25?[c]:[])])].filter(x=>x<=Math.max(25,c)).sort((a,b)=>a-b);` +
+        `return Object.assign(v.map(x=>({value:x*1e6,label:String(x)})),{clip:c})}`;
+    return code.replace(def, `$1,${clipRate},${rates}`)
+        .replace(engine, "$1__mlr=(globalThis.__medalLinuxClipRate=__medalLinuxClipRateOf($2)),$3")
+        // the clip's own bitrate unless one was picked (Medal starts the editor at 15)
+        .replace(pick, `$1(r=>($4.bitrate!==15e6&&r.find($3=>$3.value===$4.bitrate)?.value)||(r.clip>15?r.filter(x=>x.value<=r.clip*1e6).at(-1).value:15e6))(${EDITOR_RATES}(BITRATE_OPTIONS));`)
+        .replace(/BITRATE_OPTIONS\.map\(/g, `${EDITOR_RATES}(BITRATE_OPTIONS).map(`);
+}
+
+/** Medal's settings behind the Advanced page's rows that do nothing on Linux */
+const ADVANCED_HIDDEN = ["AdvancedWindowCapture", "ExperimentalCapture", "HDRCompatibility", "ForceWindowCapture", "AspectRatio",
+    "TitleManualClipsFromEvents", "SDKMode"];
+
+/** A penguin for Linux OS Settings' page (Medal's icons have none), drawn in the icon's color */
+const PENGUIN = '<g fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">' +
+    '<path d="M32 6c-7 0-11 5.5-11 12.5 0 3.5-1.2 6-4 10.5S12 38 12 44c0 7.5 8 13 20 13s20-5.5 20-13c0-6-2.2-10.5-5-15s-4-7-4-10.5C43 11.5 39 6 32 6z"/>' +
+    '<path d="M24.5 31c-2 4-3 8-3 12 0 5 4.5 8 10.5 8s10.5-3 10.5-8c0-4-1-8-3-12"/><path d="M28 23.5l4 3 4-3"/></g>' +
+    '<g fill="currentColor"><circle cx="28" cy="17" r="2.2"/><circle cx="36" cy="17" r="2.2"/></g>';
+
 const UI_PATCHES = {
     "chunks/renderer-RecorderModes.js": [
         ["no whole-session recording", /!\w+&&(\(0,\w+\.jsx\)\(\w+,\{value:\w+\.FULL_SESSION)/, "!1&&$1"],
@@ -756,6 +883,7 @@ const UI_PATCHES = {
     "chunks/renderer-Quality.js": [["gpu-screen-recorder options", qualityPage], ["sections only on the Recording page", barePage]],
     // the Bitrate list gets gpu-screen-recorder's recommended 40 Mbps (Medal's goes from 30 to 50), and its warning
     // colors start at 50, as Medal's warning under it does on Linux (qualityPage)
+    "chunks/renderer-VideoEditor.2.js": [["render bitrates up to the clip's", editorBitrates]],
     "chunks/renderer-QualityWarningList.js": [
         ["40 Mbps in the bitrate list", /(\w+=\w+\?\w+\(\w+\.maxBitrateMbps\):)(\w+)(;return\(0,\w+\.jsx\)\(\w+,\{label:\(0,\w+\.jsx\)\(\w+,\{children:\(0,\w+\.jsx\)\(\w+,\{id:"bitrate")/,
             "$1[...new Set([...$2,40])].sort((a,b)=>a-b)$3"],
@@ -773,6 +901,12 @@ const UI_PATCHES = {
         hideSettingsLink("Quality", "quality"),
         hideSettingsLink("Audio", "audio"),
         ["Capture Hotkeys is Linux Recording", /(\{to:"\/settings\/capture-hotkeys",children:)\(0,\w+\.jsx\)\(\w+,\{id:"capture-hotkeys",defaultMessage:\[\{type:0,value:"Capture Hotkeys"\}\]\}\)/, '$1"Linux Recording"'],
+        ["Windows OS Settings is Linux OS Settings", /(\{to:"\/settings\/windows-os-settings",children:)\(0,\w+\.jsx\)\(\w+,\{id:"windows-os-settings",defaultMessage:\[\{type:0,value:"Windows OS Settings"\}\]\}\)/, '$1"Linux OS Settings"'],
+    ],
+    // its page: a Linux title, description and icon (Medal has none, so a penguin of our own)
+    "chunks/renderer-WindowsSettings.js": [
+        ["a Linux icon", /\(0,(\w+)\.jsx\)\(\w+,\{shape:"social-windows",size:64,className:"text-foreground-500"\}\)/,
+            `(0,$1.jsx)("svg",{viewBox:"0 0 64 64",width:64,height:64,className:"text-foreground-500",dangerouslySetInnerHTML:{__html:${JSON.stringify(PENGUIN)}}})`],
     ],
     // hotkeys: only clips (no long recording, bookmarks or screenshots), everywhere Medal lists them (the settings page,
     // the top bar), and only Clip in Add Hotkey
@@ -795,8 +929,17 @@ const UI_PATCHES = {
         // always the monitor), and sounds for bookmarks, screenshots, sessions and auto clips
         ["our settings in search", searchList],
         ["monitor and microphone in the top bar's menu", statusMenu],
+        ["Linux OS Settings' title and description", /(path:"\/settings\/windows-os-settings",label:\w+\(\{id:)"windows-os-settings",defaultMessage:\[\{type:0,value:"Windows OS Settings"\}\]\}\),description:\w+\(\{id:"manage-windows-os-settings-header-description-v2",defaultMessage:\[[^\]]*\]\}\]\}\)/,
+            (m, head) => `${head}"linux-os-settings",defaultMessage:[{type:0,value:"Linux OS Settings"}]}),description:${m.match(/description:(\w+)\(/)[1]}({id:"linux-os-settings-description",defaultMessage:[{type:0,value:"How Medal starts and runs on your Linux desktop."}]})`],
         ["hidden rows", hideIds(["voice-clipping", "screen-recording-on-app-start", "switch-to-game-recording-on-game-launch",
             "bookmark-saved", "screenshot-saved", "session-started-and-stopped", "auto-clipping-sound-alerts"])],
+    ],
+    // Advanced: Windows' capture modes, an aspect ratio gpu-screen-recorder doesn't take, clip names from game events
+    // (the Linux recorder sends none) and Medal's game SDK. Their rows render nothing (as Medal's own CFR row can), so
+    // no empty row or divider line is left
+    "chunks/renderer-Advanced.js": [
+        ["no Windows-only rows", new RegExp(`(=\\(\\)=>\\{)(const\\{value:\\w+,set:\\w+,loading:\\w+\\}=\\w+\\(\\w+\\.(?:${ADVANCED_HIDDEN.join("|")})\\))`, "g"),
+            "$1return null;$2"],
     ],
     "chunks/renderer-Audio.js": [["output, microphone and separate tracks", audioPage], ["sections only on the Recording page", barePage]],
     // Medal reads track titles as ffprobe's "title"; ffmpeg 8 and later call a track's title "name"
@@ -1367,20 +1510,118 @@ function install() {
         problemNotice("Medal isn't recording", otherRecordersText(others));
     }
 
-    /** Titles a clip's audio tracks for Medal's editor (see TRACK_TITLES); a clip that can't be titled stays as it is */
-    const titleTracks = file => new Promise(resolve => {
-        const tmp = path.join(path.dirname(file), `.${path.basename(file, ".mp4")}.titled.mp4`);
-        execFile("ffmpeg", titleTracksArgs(file, tmp), { timeout: 120000 }, err => {
-            try {
-                if (err) throw err;
-                fs.renameSync(tmp, file);
-            } catch (e) {
-                fs.rmSync(tmp, { force: true });
-                warn(`could not title the audio tracks of ${file}: ${String(e.message).trim()}`);
-            }
-            resolve();
-        });
+    /**
+     * A clip's H.264 header as stored, where it is, and the first video packet as ffmpeg reads it (ffprobe shows a
+     * header and packet positions it already corrected). null for another codec or a file that can't be read.
+     */
+    const readHeader = file => new Promise(resolve => {
+        execFile("ffmpeg", ["-v", "error", "-i", file, "-map", "0:v:0", "-c", "copy", "-frames:v", "1", "-f", "data", "-"],
+            { timeout: 30000, encoding: "buffer", maxBuffer: 64 << 20 }, (err, packet) => {
+                if (err) return resolve(null);
+                try {
+                    const fd = fs.openSync(file, "r");
+                    try {
+                        const avcc = mp4Avcc((pos, len) => {
+                            const b = Buffer.alloc(len);
+                            return b.subarray(0, fs.readSync(fd, b, 0, len, pos));
+                        }, fs.fstatSync(fd).size);
+                        resolve(avcc && { ...avcc, packet });
+                    } finally { fs.closeSync(fd); }
+                } catch { resolve(null); }
+            });
     });
+
+    /** How many audio tracks a clip has, and whether they have names (titles; an MP4 remux drops them) */
+    const probeAudio = file => new Promise(resolve => {
+        execFile("ffprobe", ["-v", "error", "-select_streams", "a", "-show_entries", "stream_tags=name,title", "-of", "json", file],
+            { timeout: 30000 }, (err, out) => {
+                try {
+                    const { streams = [] } = JSON.parse(out);
+                    resolve({ tracks: streams.length, named: streams.some(s => s.tags?.name || s.tags?.title) });
+                } catch { resolve({ tracks: 0, named: true }); }
+            });
+    });
+
+    /**
+     * Fixes a clip for Medal into a temporary file next to it, which then replaces it, keeping its dates: its audio
+     * tracks titled (with `titles`, or "auto": a clip with Medaltv-Linux's tracks that lost their titles), and its
+     * H.264 header written over with the stream's own SPS/PPS (see headerMismatch, rebuiltAvcc) when it disagrees and
+     * the right one is as long. A clip that can't be fixed stays as it is. Resolves with what it fixed, or "".
+     */
+    async function fixClip(file, { titles = 0 } = {}) {
+        // a clip saved while gpu-screen-recorder restarts can take a moment to be readable
+        const header = await readHeader(file) ?? await new Promise(r => setTimeout(r, 1500)).then(() => readHeader(file));
+        const mismatch = !!header && headerMismatch(header.data, header.packet);
+        if (titles === "auto") {
+            const audio = await probeAudio(file);
+            titles = audio.tracks === TRACK_TITLES.length && !audio.named ? audio.tracks : 0;
+        }
+        if (!mismatch && !titles) return "";
+        const tmp = path.join(path.dirname(file), `.${path.basename(file, ".mp4")}.fixed.mp4`);
+        try {
+            if (titles) {
+                await new Promise((resolve, reject) => execFile("ffmpeg", titleTracksArgs(file, tmp, titles), { timeout: 300000 }, err => err ? reject(err) : resolve()));
+            } else fs.copyFileSync(file, tmp, fs.constants.COPYFILE_FICLONE);
+            let fixed = titles ? "track titles" : "";
+            if (mismatch) {
+                // the remux kept the header, maybe elsewhere in the file
+                const at = await readHeader(tmp), avcc = at && rebuiltAvcc(at.data, at.packet);
+                if (!avcc) throw new Error("its stream has no SPS/PPS to fix the header with");
+                if (avcc.length === at.data.length) {
+                    const fd = fs.openSync(tmp, "r+");
+                    try { fs.writeSync(fd, avcc, 0, avcc.length, at.pos); } finally { fs.closeSync(fd); }
+                } else {
+                    const pass = path.join(path.dirname(file), `.${path.basename(file, ".mp4")}.header.mp4`);
+                    try {
+                        // a remux drops the titles, so the last one sets them again
+                        for (const [from, to, t] of [[tmp, pass, 0], [pass, tmp, titles]])
+                            await new Promise((resolve, reject) => execFile("ffmpeg", rebuildHeaderArgs(from, to, t), { timeout: 300000 }, err => err ? reject(err) : resolve()));
+                    } finally { fs.rmSync(pass, { force: true }); }
+                }
+                const check = await readHeader(tmp);
+                if (!check || headerMismatch(check.data, check.packet)) throw new Error("the header still disagrees after fixing it");
+                fixed = fixed ? `header and ${fixed}` : "header";
+            }
+            if (!fixed) throw new Error("nothing to fix");
+            const before = fs.statSync(file);
+            fs.utimesSync(tmp, before.atime, before.mtime);
+            fs.renameSync(tmp, file);
+            return fixed;
+        } catch (e) {
+            fs.rmSync(tmp, { force: true });
+            if (e.message !== "nothing to fix") warn(`could not fix ${file} for Medal: ${String(e.message).trim()}`);
+            return "";
+        }
+    }
+
+    /**
+     * Once: clips gpu-screen-recorder saved before Medaltv-Linux fixed their headers, one at a time in the background,
+     * and their audio tracks titled again where the first fixes dropped the titles. Only its own clips
+     * (Replay_*.mp4) in Medal's clip folder.
+     */
+    let repairing = false;
+    async function repairOldClips() {
+        if (repairing || options.headersFixed >= 6 || !medal.ClipFolder) return;
+        repairing = true;
+        const root = path.join(medal.ClipFolder, "Clips"), found = [];
+        const walk = dir => {
+            let entries = [];
+            try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch {}
+            for (const e of entries) {
+                const full = path.join(dir, e.name);
+                if (e.isDirectory()) walk(full);
+                else if (e.isFile() && /^Replay_.*\.mp4$/.test(e.name)) found.push(full);
+            }
+        };
+        walk(root);
+        let fixed = 0;
+        for (const file of found) {
+            const what = await fixClip(file, { titles: "auto" });
+            if (what) { fixed++; log(`fixed ${path.basename(file)} for Medal's editor: ${what}`); }
+        }
+        log(`checked ${found.length} older clips, fixed ${fixed} for Medal's editor`);
+        saveOptions({ ...options, headersFixed: 6 });
+    }
 
     async function clip(seconds) {
         if (!gsr && !recordDesktop() && !game && medal.RecordingEnabled !== false) {
@@ -1392,7 +1633,8 @@ function install() {
         const tracks = gsrTracks;
         const file = await saveReplay(seconds);
         log(`saved the last ${seconds} s to ${file}`);
-        if (tracks === TRACK_TITLES.length) await titleTracks(file);
+        const fixed = await fixClip(file, { titles: tracks === TRACK_TITLES.length ? tracks : 0 });
+        if (fixed) log(`fixed for Medal's editor: ${fixed}`);
         clipNotice(seconds).catch(() => {});
         await call("contentCreate", {
             uuid: randomUUID(),
@@ -1891,6 +2133,7 @@ function install() {
                 await call("recordingReady");
                 await reportCapabilities();
                 watchGames(true);
+                repairOldClips().catch(e => warn("could not fix older clips:", e.message));
             } catch (e) { warn("could not set up with Medal:", e.message); }
         };
         socket.onmessage = async ev => {
@@ -1928,7 +2171,7 @@ function install() {
 }
 
 module.exports = {
-    HOOK, PATCHES, hideIds, barePage, recordingPage, RECORDING_PAGES, searchResults, searchList, searchEntries, SEARCH_ROWS, recorderGamesPage, programName, flatpakApp, programWords, programGames, pickablePrograms, robloxPlace, robloxPlayerLog, macApp, KNOWN_GAMES, winePath, gameFolderNames, sameGame, wineGames, libraryTitles, libraryInstalls, bottlesPrograms, WINE_HELPERS, monitorField, MOVED_REDIRECT, QUALITY_PRESETS, clipSizes, recorderDesktopPage, recorderMonitorPage, DESKTOP_OFF_NOTE, statusMenu, otherRecorders, otherRecordersText, exposeGameLookup, robloxSubgame, vdfValues, steamAppId, UI_PATCHES, GSR_FIELDS, patchRecorder, qualityPage, applySettings, hotkeys, clipLength, accelerator,
-    keyName, heldModifiers, gsrOptions, gsrArgs, audioDevices, audioOptions, audioTracks, titleTracksArgs, TRACK_TITLES, audioPage, monitors, activeDisplays, captureTarget, medalResolution, medalDefaults,
+    HOOK, PATCHES, hideIds, barePage, recordingPage, RECORDING_PAGES, searchResults, searchList, searchEntries, SEARCH_ROWS, recorderGamesPage, programName, flatpakApp, programWords, programGames, pickablePrograms, robloxPlace, robloxPlayerLog, macApp, KNOWN_GAMES, winePath, gameFolderNames, sameGame, wineGames, libraryTitles, libraryInstalls, bottlesPrograms, WINE_HELPERS, monitorField, MOVED_REDIRECT, QUALITY_PRESETS, clipSizes, editorBitrates, recorderDesktopPage, recorderMonitorPage, DESKTOP_OFF_NOTE, statusMenu, otherRecorders, otherRecordersText, exposeGameLookup, robloxSubgame, vdfValues, steamAppId, UI_PATCHES, GSR_FIELDS, patchRecorder, qualityPage, applySettings, hotkeys, clipLength, accelerator,
+    keyName, heldModifiers, gsrOptions, gsrArgs, audioDevices, audioOptions, audioTracks, titleTracksArgs, rebuildHeaderArgs, rebuiltAvcc, headerMismatch, mp4Avcc, avccSets, packetSets, TRACK_TITLES, audioPage, monitors, activeDisplays, captureTarget, medalResolution, medalDefaults,
     medalCodecs, install,
 };

@@ -55,6 +55,9 @@ test("the patches match Medal's code", { skip: !asar || !existsSync(asar) }, () 
     const bitrates = r.UI_PATCHES["chunks/renderer-QualityWarningList.js"].reduce((code, [, find, replace]) => code.replace(find, replace), read("chunks/renderer-QualityWarningList.js"));
     assert.match(bitrates, /:\[\.\.\.new Set\(\[\.\.\.\w+,40\]\)\]\.sort\(\(a,b\)=>a-b\);return/);
     assert.match(bitrates, /\w+=50,\w+=70,\w+=\w+=>\{if/);
+    const editor = r.editorBitrates(read("chunks/renderer-VideoEditor.2.js"));
+    assert.equal(editor.match(/__medalLinuxRates\(BITRATE_OPTIONS\)/g)?.length, 3, "the editor's bitrate list and its default");
+    assert.equal(editor.match(/globalThis\.__medalLinuxClipRate=__medalLinuxClipRateOf\(/g)?.length, 1, "the clip's bitrate from the editor's engine");
     assert.ok(!quality.includes("selectedPreset"));
     assert.match(quality, /=1440,\w+=120,\w+=50,/);
     const rs = r.UI_PATCHES["chunks/renderer-RecorderSettings.js"];
@@ -210,7 +213,61 @@ test("audio: devices, choices and tracks", () => {
     const args = r.titleTracksArgs("in.mp4", "out.mp4");
     assert.deepEqual(args.filter(a => a.startsWith("title=")), ["title=All Audio", "title=All PC Audio", "title=Mic"]);
     assert.equal(args[args.indexOf("-disposition:a:0") + 1], "default");
-    assert.ok(args.includes("copy") && args.at(-1) === "out.mp4");
+    assert.ok(args.includes("copy") && args.at(-1) === "out.mp4" && !args.includes("-bsf:v"));
+    const rebuild = r.rebuildHeaderArgs("in.mp4", "out.mp4", 3);
+    assert.equal(rebuild[rebuild.indexOf("-bsf:v") + 1], "h264_mp4toannexb,extract_extradata");
+    assert.ok(rebuild.includes("title=Mic") && !r.rebuildHeaderArgs("in.mp4", "out.mp4").some(a => a.startsWith("title=")));
+});
+
+test("editor: render bitrates up to the clip's own, which is the default", () => {
+    const src = 'const BITRATE_OPTIONS=[{value:1e7,label:"10"},{value:15e6,label:"15"},{value:2e7,label:"20"},{value:25e6,label:"25"}],X=1;' +
+        "async function g(pt){const vt=(await pt.getEngine()).getInstance(),Ct=vt.getDisplay(),Nt=vt.getSettings(),Vt=vt.getTimeline();return Nt}" +
+        "function f(a){const Qe=BITRATE_OPTIONS.find(Je=>Je.value===a.bitrate)?.value||15e6;return [Qe/1e6,BITRATE_OPTIONS.map(x=>x.label).join()]}";
+    const run = async (media, bitrate) => {
+        const engine = { getInstance: () => ({ getDisplay() {}, getSettings() {}, getTimeline() {}, getLibrary: () => ({ media }) }) };
+        const result = await new Function("el", `${r.editorBitrates(src)};return g(el).then(()=>f({bitrate:${bitrate}}))`)({ getEngine: async () => engine });
+        delete globalThis.__medalLinuxClipRate;
+        return result;
+    };
+    const video = (mbps, stream) => ({ type: "video", size: mbps * 1e6 / 8 * 30, duration: 30,
+        metadata: { streams: stream ? [{ type: "video", bitrate: stream * 1e6 }, { type: "audio", bitrate: 9e4 }] : [] } });
+    return (async () => {
+        assert.deepEqual(await run({ a: video(40.3, 39.8), b: { type: "audio", size: 1e9, duration: 1 } }, 15e6), [40, "10,15,20,25,30,40"]);
+        assert.deepEqual(await run({ a: video(40.3) }, 15e6), [40, "10,15,20,25,30,40"], "from the size when the stream has no bitrate");
+        assert.deepEqual(await run({ a: video(40.3) }, 2e7), [20, "10,15,20,25,30,40"], "a bitrate picked in the editor stays");
+        assert.deepEqual(await run({ a: video(23) }, 15e6), [20, "10,15,20,25"]);
+        assert.deepEqual(await run({ a: video(8) }, 15e6), [15, "10,15,20,25"]);
+        assert.deepEqual(await run({ a: video(45) }, 15e6), [45, "10,15,20,25,30,40,45"]);
+        assert.deepEqual(await run({}, 15e6), [15, "10,15,20,25"]);
+        assert.equal(r.editorBitrates("nothing"), "nothing");
+    })();
+});
+
+test("recorder: H.264 header that disagrees with the stream (gpu-screen-recorder's VAAPI encoder)", () => {
+    // a 1080p clip's avcC as gpu-screen-recorder wrote it, and as rebuilt from the stream
+    const sps = "67640c2aac2b403c0113f2cd4040405000000300100000078e8c000262580004c4b2f73807844235";
+    const fixed = Buffer.from(`01640c2affe10028${sps}01000468ee3830fdf8f800`, "hex");
+    const bad = Buffer.from(`01640c2affe10028${sps.replace(/4235$/, "0215")}01000468ee38b0fdf8f800`, "hex");
+    const nal = hex => { const b = Buffer.from(hex, "hex"), l = Buffer.alloc(4); l.writeUInt32BE(b.length); return [l, b]; };
+    const packet = Buffer.concat([...nal("0910"), ...nal(sps), ...nal("68ee3830"), ...nal("6588840021")]);
+    assert.equal(r.avccSets(fixed).sets.length, 2);
+    assert.equal(r.avccSets(fixed).lengthSize, 4);
+    assert.deepEqual(r.packetSets(packet).map(b => b.toString("hex")), [sps, "68ee3830"]);
+    assert.equal(r.headerMismatch(bad, packet), true);
+    assert.equal(r.headerMismatch(fixed, packet), false);
+    assert.equal(r.headerMismatch(bad, Buffer.concat(nal("6588840021"))), false, "no SPS/PPS in the stream: nothing to compare");
+    assert.equal(r.headerMismatch(Buffer.from("0101", "hex"), packet), false, "not an avcC");
+    // the avcC as stored in an MP4: moov › trak › mdia › minf › stbl › stsd › avc1 › avcC
+    const b = (type, ...kids) => { const body = Buffer.concat(kids), h = Buffer.alloc(8); h.writeUInt32BE(8 + body.length); h.write(type, 4, "latin1"); return Buffer.concat([h, body]); };
+    const mp4 = Buffer.concat([b("ftyp", Buffer.alloc(8)), b("moov", b("mvhd", Buffer.alloc(20)), b("trak", b("tkhd"), b("mdia", b("minf", b("stbl",
+        b("stsd", Buffer.alloc(8), b("avc1", Buffer.alloc(78), b("avcC", bad), b("pasp", Buffer.alloc(8))))))))), b("mdat", packet)]);
+    const stored = r.mp4Avcc((pos, len) => mp4.subarray(pos, pos + len), mp4.length);
+    assert.deepEqual(stored.data, bad);
+    assert.deepEqual(mp4.subarray(stored.pos, stored.pos + bad.length), bad);
+    // written over with the stream's SPS/PPS: the right header, as long as the wrong one
+    assert.deepEqual(r.rebuiltAvcc(bad, packet), fixed);
+    assert.equal(r.rebuiltAvcc(bad, Buffer.concat(nal("6588840021"))), null);
+    assert.equal(r.mp4Avcc((pos, len) => packet.subarray(pos, pos + len), packet.length), null);
 });
 
 const p = require("../portal.js");

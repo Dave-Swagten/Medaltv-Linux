@@ -218,17 +218,24 @@ ones too.
   mixed, which players play, then what you hear and your microphone on their own. Medal's player and editor list
   those as All PC Audio and Microphone, to mute or turn down either one. The tracks are titled with `ffmpeg` after
   each clip is saved, without encoding them again.
+- **Medal's editor**: gpu-screen-recorder's GPU encoder can write an H.264 header that doesn't match the video it
+  encodes. Players don't mind, but Medal's editor rendered such clips green and glitchy. Each clip's header is
+  corrected with the video's own when it's saved (only those bytes change), and clips saved before that were fixed
+  once in the background. The editor's render Bitrate also goes up to the clip's own bitrate and starts there,
+  instead of stopping at 25 Mbps.
 - **Advanced**: Recording Buffer (memory or disk), Framerate Mode (VFR or CFR) and Show Mouse Cursor.
 - **Sound Alerts**: the clip sound: on or off, which one, a custom file, volume. "Default" comes with Medal's
   Windows recorder, so `install.sh` takes just that sound from it, from Medal's servers.
-- **Windows OS Settings**: Automatic Startup adds Medal to your desktop's autostart (`~/.config/autostart`);
-  Automatically Focus Medal and Quit on Close work as on Windows.
+- **Linux OS Settings** (Medal's Windows OS Settings): Automatic Startup adds Medal to your desktop's autostart
+  (`~/.config/autostart`); Automatically Focus Medal and Quit on Close work as on Windows.
 - **Uploads**: "When my game closes" uploads a clip right away when no game was detected.
 
 What the Linux recorder can't do is hidden, so it doesn't look like it works: the Video Overlays, Auto Clipping,
 Custom Game Settings and Overlay pages; long recording, bookmark and screenshot hotkeys, Voice Clipping, and the Long
 Recording and Auto Clip buttons in the top bar; game switching and game detection options; Windows' Game Mode,
-administrator and GPU scheduling options; and sounds for things that never happen. Your saved settings for them are
+administrator and GPU scheduling options; on the Advanced page, Windows' capture modes (advanced, experimental and
+forced window capture, HDR compatibility), Video Aspect Ratio, Name Clips After Game Events and SDK Mode; and sounds
+for things that never happen. Your saved settings for them are
 kept.
 
 </details>
