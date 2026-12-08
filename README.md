@@ -80,7 +80,7 @@
 
 | Works | Not yet |
 | --- | --- |
-| Signing in, your library, editing and uploading | Medal's in-game overlay (a desktop notification says a clip was saved instead) |
+| Signing in, your library, editing and uploading | Medal's in-game overlay (the clip sound you picked plays instead) |
 | The tray, autostart and Medal's window buttons | Long recordings, bookmarks and screenshots |
 | Clip hotkeys, quality settings and the clip sound | Mouse-button hotkeys |
 | The game you're playing: Steam, Wine/Proton (Heroic, Lutris, Bottles…), Roblox with its experience, Fortnite, or any you add | |
@@ -174,9 +174,8 @@ latest release); from then on it updates itself.
 
 Set it up in Medal's settings and press the clip hotkey: **F8 saves the last 30 seconds**. `recorder.js` stands in for
 Medal's Windows recorder: Medal starts it, it keeps gpu-screen-recorder recording in the background, and each clip
-goes straight into your library, saved in `~/Videos/Medal/Clips/Screen Recording`. Medal's clip sound plays when you
-press the hotkey, and a desktop notification says when the clip is saved (Notifications › Enable Desktop
-Notifications).
+goes straight into your library, saved in `~/Videos/Medal/Clips/Screen Recording`. The clip sound you picked in
+Sound Alerts plays when you press the hotkey.
 
 While a Steam game runs (native or through Proton), Medal shows it as the game you're playing and files your clips
 under it. The game is found by the `SteamAppId` its processes carry, named from your Steam library, and matched to

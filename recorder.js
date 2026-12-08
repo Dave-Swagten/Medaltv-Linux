@@ -1430,35 +1430,28 @@ function install() {
     const soundDir = path.join(process.resourcesPath, "_app.asar.unpacked", "src", "assets", "sound-alerts");
     const defaultSound = path.join(process.resourcesPath, "..", "..", "clip-sound.wav");
     const player = ["pw-play", "paplay", "aplay"].find(onPath);
-    async function clipSound() {
-        const [all, clipSaved, sound, custom, volume] = await Promise.all(
-            ["GlobalSoundAlerts", "ClipSavedSoundAlerts", "ClipSound", "ClipSoundPath", "AudioNotificationVolume"].map(setting));
-        if (all === false || clipSaved === false || !player) return;
-        const file = sound === "custom" ? custom : sound && sound !== "default" ? path.join(soundDir, `${sound}.wav`)
-            : fs.existsSync(defaultSound) ? defaultSound : path.join(soundDir, "pop.wav");
-        if (!file || !fs.existsSync(file)) return;
-        const v = Math.max(0, Math.min(150, Number(volume ?? 100))) / 100; // Medal's volume goes to 150%
+    /** The file of a clip sound: "default", "custom" (the user's ClipSoundPath), a sound's name or its file */
+    function soundFile(sound, custom) {
+        if (!sound || sound === "default") return fs.existsSync(defaultSound) ? defaultSound : path.join(soundDir, "pop.wav");
+        if (sound === "custom") return custom || null;
+        if (path.isAbsolute(sound)) {
+            // Medal's own sounds may be named by their place inside _app.asar; the files are in _app.asar.unpacked
+            const unpacked = sound.replace(/([\\/])_app\.asar([\\/])/, "$1_app.asar.unpacked$2");
+            return fs.existsSync(sound) ? sound : fs.existsSync(unpacked) ? unpacked : path.join(soundDir, path.basename(sound));
+        }
+        return path.join(soundDir, `${sound}.wav`);
+    }
+    async function playSound(file) {
+        if (!player || !file || !fs.existsSync(file)) return;
+        const v = Math.max(0, Math.min(150, Number((await setting("AudioNotificationVolume")) ?? 100))) / 100; // Medal's volume goes to 150%
         const args = player === "pw-play" ? ["--volume", String(v), file] : player === "paplay" ? [`--volume=${Math.round(v * 65536)}`, file] : [file];
         spawn(player, args, { stdio: "ignore" }).on("error", () => {});
     }
-
-    // Medal's in-game overlay (Windows only) says a clip was saved; here a desktop notification does, if Medal's
-    // Notifications › Enable Desktop Notifications is on. Clicking it opens Medal.
-    const icon = path.join(process.resourcesPath, "..", "..", "medal.png");
-    async function clipNotice(seconds) {
-        if ((await setting("AllowNotificationPopups")) === false || !Notification.isSupported()) return;
-        const n = new Notification({
-            title: "Clip saved",
-            body: `The last ${seconds} seconds${game ? ` of ${game.categoryName}` : ""}`,
-            silent: true,
-            ...(fs.existsSync(icon) ? { icon } : {}),
-        });
-        n.on("click", () => {
-            const win = BrowserWindow.getAllWindows().find(w => !w.isDestroyed() && w.getTitle() !== "" && !/overlay/i.test(w.getTitle())) ?? BrowserWindow.getAllWindows()[0];
-            win?.show();
-            win?.focus();
-        });
-        n.show();
+    async function clipSound() {
+        const [all, clipSaved, sound, custom] = await Promise.all(
+            ["GlobalSoundAlerts", "ClipSavedSoundAlerts", "ClipSound", "ClipSoundPath"].map(setting));
+        if (all === false || clipSaved === false) return;
+        await playSound(soundFile(sound, custom));
     }
 
     /** Every process as otherRecorders wants it, from /proc */
@@ -1480,6 +1473,7 @@ function install() {
     }
     const findOtherRecorders = () => { try { return otherRecorders(readProcs(), process.pid); } catch { return []; } };
 
+    const icon = path.join(process.resourcesPath, "..", "..", "medal.png");
     /** A notice that something went wrong; shown even with Medal's notifications off, as it's about lost clips */
     function problemNotice(title, body) {
         if (!Notification.isSupported()) return;
@@ -1635,7 +1629,6 @@ function install() {
         log(`saved the last ${seconds} s to ${file}`);
         const fixed = await fixClip(file, { titles: tracks === TRACK_TITLES.length ? tracks : 0 });
         if (fixed) log(`fixed for Medal's editor: ${fixed}`);
-        clipNotice(seconds).catch(() => {});
         await call("contentCreate", {
             uuid: randomUUID(),
             clipLocation: file,
@@ -2105,6 +2098,8 @@ function install() {
             case "shutdown": ws?.close(1000, "shutdown"); return {};
             case "startHotkeyListening": return startCapture();
             case "stopHotkeyListening": return stopCapture();
+            // Sound Alerts › Clipping Sound Alerts: the speaker button next to each sound plays it
+            case "soundAlertTest": playSound(soundFile(params?.clipSoundPath)).catch(() => {}); return {};
             case "linuxRecorderOptions": return recorderOptions();
             case "linuxMonitorPreviews": return monitorPreviews();
             case "activeDisplays": return findMonitors().then(() => activeDisplays(screens));
