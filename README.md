@@ -177,6 +177,11 @@ Medal's Windows recorder: Medal starts it, it keeps gpu-screen-recorder recordin
 goes straight into your library, saved in `~/Videos/Medal/Clips/Screen Recording`. The clip sound you picked in
 Sound Alerts plays when you press the hotkey.
 
+**Hyprland** doesn't give Medal's hotkey a key by itself: run `hyprctl globalshortcuts` for its name (like
+`medal:clip-30-F8`) and bind it in your config, `hl.bind("F8", hl.dsp.global("medal:clip-30-F8"))` in
+`hyprland.lua`, or `bind = , F8, global, medal:clip-30-F8` in an older `hyprland.conf`. The name has the key in it,
+so change the bind when you change the hotkey in Medal.
+
 While a Steam game runs (native or through Proton), Medal shows it as the game you're playing and files your clips
 under it. The game is found by the `SteamAppId` its processes carry, named from your Steam library, and matched to
 Medal's games the way Medal matches imported clips.
