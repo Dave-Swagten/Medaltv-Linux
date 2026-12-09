@@ -211,11 +211,20 @@ ones too.
   your desktop's global shortcuts (the GlobalShortcuts portal: KDE Plasma, GNOME and others), which may ask you to
   allow them the first time; a hotkey changed in Medal changes there too (KDE: System Settings › Shortcuts ›
   Medal). On X11 Medal grabs the keys itself.
-- **Recorder settings**: Manual capture or Recording off; **Record Desktop** (on by default), which records all the
-  time, or turned off only while a game Medal detects is running (not every game is detected on Linux, so add yours
-  under Game detection); and the monitor to record: a card per monitor with a live preview (the first one if none is
-  picked). Game detection shows the game you're playing and the programs you added. Record Desktop and the monitor
-  are also in the top bar's menu. The Screen Recording page is hidden, as the monitor was
+- **Recorder settings**: Recording Mode is one choice, as Medal's radio cards:
+  - **Record desktop** (the default): your whole monitor, all the time.
+  - **Only record the game**: on Wayland, just the game's window while a game Medal detects is running, so
+    notifications and other windows stay out of clips. Nothing is injected into the game. The first time you play each
+    game, your desktop's share dialog asks for its window, and Medal then asks "Is this {game}?" (No picks again).
+    After that it's found by itself. On X11 this is **Only while
+    playing**: the monitor, only while a game runs. Not every game is detected on Linux, so add yours under Game
+    detection.
+  - **Recording off**.
+
+  Then the monitor to record: a card per monitor with a live preview (the first one if none is picked). While only
+  the game is recorded, that's the **Game window** instead: a card with the game and the window Medal records, and
+  *Pick again* and *Forget all*. Game detection shows the game you're playing and the programs you added. Record
+  Desktop and the monitor are also in the top bar's menu. The Screen Recording page is hidden, as the monitor was
   the only thing on it that works on Linux.
 - **Quality**: gpu-screen-recorder's video quality choices instead of Medal's presets: Constant bitrate (recommended
   for replays, 40 Mbps unless you change it), or a constant quality of Medium, High, Very high or Ultra. Then

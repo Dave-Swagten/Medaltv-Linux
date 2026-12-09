@@ -686,7 +686,7 @@ function heldModifiers(input) {
 const CODECS = { H264: "h264", H265: "hevc", HEVC: "hevc", AV1: "av1" };
 
 /** gpu-screen-recorder replay-mode arguments for Medal's recording settings and the gpu-screen-recorder options */
-function gsrArgs(settings, options, { outputDir, ipcSocket, monitors: list = [], audio = null }) {
+function gsrArgs(settings, options, { outputDir, ipcSocket, monitors: list = [], audio = null, gameWindow = null }) {
     const o = gsrOptions(options);
     const fps = Number(settings.TargetFPS) > 0 ? Math.round(Number(settings.TargetFPS)) : 60;
     const mbps = Number(settings.Bitrate) > 0 ? Number(settings.Bitrate) : 10; // Medal's Bitrate is in Mbps
@@ -694,7 +694,7 @@ function gsrArgs(settings, options, { outputDir, ipcSocket, monitors: list = [],
     const lengths = hotkeys(settings).map(h => clipLength(h.action)).filter(n => n !== null);
     const seconds = Math.min(Math.max(30, ...lengths), 600);
     const cpu = settings.Encoder === "CPU";
-    const capture = captureTarget(settings.MonitorDeviceName, list);
+    const capture = gameWindow ? "portal" : captureTarget(settings.MonitorDeviceName, list);
     const monitor = list.find(m => m.name === capture);
     // Medal's resolution is a limit (720p of a 1440p screen); as tall as the monitor or more is its own size, which
     // keeps an ultrawide monitor's shape
@@ -702,6 +702,8 @@ function gsrArgs(settings, options, { outputDir, ipcSocket, monitors: list = [],
     const scale = res && res.width > 0 && res.height > 0 && !(monitor?.height && res.height >= monitor.height);
     return [
         "-w", capture,
+        // only the game (gameWindow is its restore token): the desktop asks for its window once, then restores it
+        ...(gameWindow ? ["-restore-portal-session", "yes", "-portal-session-token-filepath", gameWindow] : []),
         "-c", "mp4",
         "-f", String(fps),
         "-r", String(seconds),
@@ -766,9 +768,10 @@ function searchResults(code) {
 
 /** Our own settings on Linux Recording, as entries of Medal's settings search: [section, anchor, label, description, keywords] */
 const SEARCH_ROWS = [
-    ["Recorder Settings", "linux-record-desktop", "Record Desktop", "Record all the time, or only while a game is running",
+    ["Recorder Settings", "linux-recording-mode", "Only record the game", "Record the desktop, only the game, or nothing",
         ["desktop", "record desktop", "desktop recording", "always record", "only record games", "only games", "game launch", "record on game launch",
-            "screen recording on app start", "record when no game"]],
+            "screen recording on app start", "record when no game", "game capture", "window capture", "record window", "only game", "game screen",
+            "hide notifications", "share app", "game window", "pick window"]],
     ["Recorder Settings", "linux-monitor", "Monitor", "The monitor Medal records", ["screen", "display", "capture source", "record screen"]],
     ["Recorder Settings", "linux-games", "Game detection", "Games Medal finds, and programs you add as games",
         ["add a running program", "add game", "game not detected", "waiting for game", "Wine", "Proton", "Lutris", "Heroic", "Bottles", "Steam"]],
@@ -800,6 +803,8 @@ function searchList(code) {
 const MOVED_ANCHORS = { "/settings/recorder-settings": "recording-mode", "/settings/quality": "recording-quality", "/settings/audio": "linux-audio",
     "audio-devices": "linux-audio", microphone: "linux-audio-input" };
 // Medal's router is in memory (globalThis.dataRouter); the window's hash says which section Linux Recording scrolls to
+/** Code that opens Linux Recording at a section (an element's id): the hash, then Medal's router if it's elsewhere */
+const OPEN_SECTION = id => `(location.hash="#",location.hash="#${RECORDING_PATH}#${id}",globalThis.dataRouter?.promise.then(r=>r.state.location.pathname!=="${RECORDING_PATH}"&&r.navigate("${RECORDING_PATH}")))`;
 const MOVED_REDIRECT = `var __medalLinuxMoved=()=>{globalThis.dataRouter.promise.then(r=>{const{pathname,hash}=r.state.location,anchor=decodeURIComponent(hash.slice(1)),m=${JSON.stringify(MOVED_ANCHORS)};`
     + `const a=m[anchor]||anchor||m[pathname]||"";location.hash="#${RECORDING_PATH}"+(a?"#"+a:"");r.navigate("${RECORDING_PATH}",{replace:!0})});return null};`;
 
@@ -876,7 +881,7 @@ const UI_PATCHES = {
     "chunks/renderer-RecorderSettings.js": [
         ["sections only on the Recording page", barePage],
         ["only the recording mode", /(\(0,(\w+)\.jsx\)\(\w+,\{\}\)),\(0,\2\.jsx\)\(\w+,\{\}\),\(0,\2\.jsx\)\(\w+,\{\}\),\(0,\2\.jsx\)\(\w+,\{\}\)\]\}\);export\{/, "$1]});export{"],
-        ["Record Desktop", recorderDesktopPage],
+        ["Recording Mode: desktop, only the game, or off", recorderModesPage],
         ["the monitor to record", recorderMonitorPage],
         ["game detection", recorderGamesPage],
     ],
@@ -929,6 +934,7 @@ const UI_PATCHES = {
         // always the monitor), and sounds for bookmarks, screenshots, sessions and auto clips
         ["our settings in search", searchList],
         ["monitor and microphone in the top bar's menu", statusMenu],
+        ["\"Is this the game?\" after a game's window is picked", windowQuestionDialog],
         ["Linux OS Settings' title and description", /(path:"\/settings\/windows-os-settings",label:\w+\(\{id:)"windows-os-settings",defaultMessage:\[\{type:0,value:"Windows OS Settings"\}\]\}\),description:\w+\(\{id:"manage-windows-os-settings-header-description-v2",defaultMessage:\[[^\]]*\]\}\]\}\)/,
             (m, head) => `${head}"linux-os-settings",defaultMessage:[{type:0,value:"Linux OS Settings"}]}),description:${m.match(/description:(\w+)\(/)[1]}({id:"linux-os-settings-description",defaultMessage:[{type:0,value:"How Medal starts and runs on your Linux desktop."}]})`],
         ["hidden rows", hideIds(["voice-clipping", "screen-recording-on-app-start", "switch-to-game-recording-on-game-launch",
@@ -991,8 +997,9 @@ function audioPage(code) {
 /**
  * The top bar's recorder menu (click "Waiting for game"): Video capture source (Windows' game or desktop capture) becomes
  * the monitor to record, and Microphone source (Windows' devices) the microphone the recorder records, both the
- * recorder's own choices. Under Monitor, Record Desktop (as on Linux Recording). The "waiting for game" box no longer
- * opens Windows' game and desktop picker.
+ * recorder's own choices; with only the game recorded (Wayland), the game's window instead of the monitor. Under it,
+ * the Recording mode (as on Linux Recording), with Medal's arrow button to go change it there. The "waiting for game"
+ * box no longer opens Windows' game and desktop picker.
  */
 function statusMenu(code) {
     // Medal's names: the menu, its capture source and microphone rows, and the row, icon, label and select components
@@ -1002,8 +1009,6 @@ function statusMenu(code) {
     const select = code.match(/handler:\w+&&\(0,(\w+)\.jsxs\)\((\w+),\{className:\w+\?"w-44":"w-32",children:\[\(0,\1\.jsxs\)\((\w+),\{value:\w+\?\w+:\w+,onValueChange:\w+,children:\[\(0,\1\.jsx\)\((\w+),\{id:\w+,"aria-label":.{0,200}?,className:"h-8 w-full",children:\(0,\1\.jsx\)\((\w+),\{className:"text-xs"/);
     const items = code.match(/\(0,\w+\.jsxs\)\((\w+),\{className:"min-w-max whitespace-nowrap",side:"bottom",sideOffset:6,align:"end",children:\[\(0,\w+\.jsx\)\((\w+),\{className:"text-xs",value:/);
     const react = code.match(/\(0,(\w+)\.useState\)\(!1\),\w+=\w+\(\),\w+=\w+==="Auto"/);
-    // Medal's switch, as its auto-clip row uses it; without it, no Record Desktop row
-    const toggle = code.match(/handler:\(0,\w+\.jsx\)\((\w+),\{checked:\w+\?\?!1,onCheckedChange:\w+=>\w+\(\w+,\{from:"navBar-autoClip"\}\)/);
     // the waiting box, after which goes "Add a running program"; the menu gives it onClose
     const waiting = /(=\(\{onOpenCaptureSource:\w+)(\}\)=>\{const\{activeGames:(\w+),currentPlayingGame:\w+\}=\w+\(\),\{value:\w+\}=\w+\(\w+\.RecordingEnabled\),\w+=)\w+\(\)([^;]*;return \3\.length===0\?)(\(0,\w+\.jsx\)\(\w+,\{onClick:[^{}]*?className:\w+\([^()]*\)\}\))/;
     if (!menu || !mic || mic[1] !== menu[3] || !row || !select || !items || !react || !waiting.test(code)) return code;
@@ -1024,18 +1029,29 @@ function statusMenu(code) {
     const components = selectRow("__medalLinuxMonitor", "screen-recording-filled", "Monitor", "linuxRecorderOptions", "linuxSetRecorderOption", "monitor",
         `(o.fields.find(f=>f.key==="monitor")||{choices:[]}).choices`, true)
         + selectRow("__medalLinuxMic", "microphone-filled", "Microphone", "linuxAudioOptions", "linuxSetAudioOption", "input", "o.inputs");
-    // Record Desktop: the same switch as on Linux Recording; off, a note that not every game is detected
-    const desktop = toggle ? `var __medalLinuxDesktop=()=>{const[o,setO]=${R}.useState(null);`
-        + `${DESKTOP_SYNC(R)}if(!o)return null;`
-        + `const on=o.values.recordDesktop!==!1;`
-        + `const change=v=>{setO({...o,values:{...o.values,recordDesktop:v}});MedalIPC.sendRecorderWSRequest("linuxSetRecorderOption",{key:"recordDesktop",value:v}).then(r=>{r&&setO(r);dispatchEvent(new Event("medal-linux-record-desktop"))})};`
+    // Recording mode, as on Linux Recording (desktop, only the game, or off) with Medal's arrow button to go change it
+    // there; with only the game, a note that not every game is detected. In place of Record Desktop's old switch.
+    const arrow = code.match(/handler:\(0,(\w+)\.jsx\)\((\w+),\{size:"xs",onClick:\w+,variant:"secondary-ghost",children:\(0,\1\.jsx\)\(\w+,\{shape:"arrow-right"/);
+    const enabled = code.match(/\{value:\w+\}=(\w+)\((\w+)\.RecordingEnabled\)/);
+    const rowOf = (shape, label, handler) => x(Row, `{label:(0,${J}.jsxs)("div",{className:"flex items-center gap-1 overflow-hidden",children:[${x(Icon, `{shape:"${shape}",size:20,className:"text-foreground-0"}`)},${x(Label, `{className:"whitespace-normal",children:"${label}"}`)}]}),handler:${handler}}`);
+    const muted = text => x('"span"', `{className:"max-w-44 truncate text-xs text-foreground-300",children:${text}}`);
+    const desktop = arrow && enabled ? `var __medalLinuxMode=({onClose})=>{const[o,setO]=${R}.useState(null);`
+        + `${DESKTOP_SYNC(R)}const{value:rec}=${enabled[1]}(${enabled[2]}.RecordingEnabled);if(!o)return null;`
+        + `const mode=rec===!1?"OFF":o.values.recordDesktop!==!1?"DESKTOP":"GAME",game=!!o.values.gameOnlyAvailable;`
+        + `const go=()=>{${OPEN_SECTION("linux-recording-mode")};onClose?.()};`
         + `return(0,${J}.jsxs)("div",{className:"flex flex-col gap-1",children:[`
-        + x(Row, `{label:(0,${J}.jsxs)("div",{className:"flex items-center gap-1 overflow-hidden",children:[${x(Icon, '{shape:"recording-filled",size:20,className:"text-foreground-0"}')},${x(Label, '{className:"whitespace-normal",children:"Record Desktop"}')}]}),`
-            + `handler:${x(toggle[1], '{checked:on,onCheckedChange:change}')}}`)
-        + `,!on&&${x('"span"', `{className:"px-1 text-xs text-foreground-300",children:${JSON.stringify(DESKTOP_OFF_NOTE)}}`)}]})};` : "";
+        + rowOf("recording-filled", "Recording mode", `(0,${J}.jsxs)("div",{className:"flex items-center gap-2",children:[`
+            + `${muted('mode==="OFF"?"Recording off":mode==="DESKTOP"?"Record desktop":game?"Only the game":"Only while playing"')},`
+            + `${x(arrow[2], `{size:"xs",variant:"secondary-ghost",onClick:go,"aria-label":"Change recording mode",children:${x(Icon, '{shape:"arrow-right",size:20,className:"text-foreground-0"}')}}`)}]})`)
+        + `,mode==="GAME"&&${x('"span"', `{className:"px-1 text-xs text-foreground-300",children:${JSON.stringify(DESKTOP_OFF_NOTE)}}`)}]})};`
+        // the monitor, or with only the game (Wayland) the game's window: the game and the window it records
+        + `var __medalLinuxCapture=()=>{const[o,setO]=${R}.useState(null);${DESKTOP_SYNC(R)}`
+        + `${R}.useEffect(()=>{const t=setInterval(()=>MedalIPC.sendRecorderWSRequest("linuxRecorderOptions",{}).then(r=>r&&setO(r)),5000);return()=>clearInterval(t)},[]);`
+        + `if(!o)return null;if(!o.values.gameOnly)return ${x("__medalLinuxMonitor", "{}")};const g=o.values.gameWindow,p=o.values.playing;`
+        + `return ${rowOf("game-filled", "Game window", muted('g?p+" \\u00b7 \\u201c"+g.title+"\\u201d":p?"Pick "+p+"\\u2019s window":"No game running"'))}};` : "";
     // "Add a running program": opens Game detection on Linux Recording with its list of running programs
     const addProgram = `var __medalLinuxAddProgram=({onClose})=>(0,${J}.jsxs)("button",{type:"button",onClick:()=>{globalThis.__medalLinuxOpenAdd=!0;`
-        + `dispatchEvent(new Event("medal-linux-add-program"));location.hash="#/settings/capture-hotkeys#linux-games";onClose?.()},`
+        + `dispatchEvent(new Event("medal-linux-add-program"));${OPEN_SECTION("linux-games")};onClose?.()},`
         + `className:"flex w-full cursor-pointer items-center gap-3 rounded-lg bg-neutral-0/4 p-3 text-left hover:bg-neutral-0/8",children:[`
         + `${x('"span"', `{className:"flex shrink-0 items-center justify-center rounded-md bg-neutral-0/8",style:{width:32,height:32},children:${x(Icon, '{shape:"plus",size:18,className:"text-foreground-0"}')}}`)},`
         + `(0,${J}.jsxs)("span",{className:"flex flex-col",children:[${x('"span"', '{className:"text-sm font-medium text-foreground-0",children:"Add a running program"}')},`
@@ -1043,12 +1059,39 @@ function statusMenu(code) {
         + `${x(Icon, '{shape:"chevron-right",size:18,className:"ml-auto text-foreground-300"}')}]});`;
     const [, onClose, onOpen] = whole.match(/\{category:\w+,onClose:(\w+),onOpenCaptureSource:(\w+)\}/);
     const newMenu = whole
-        .replace(new RegExp(`\\(0,${J}\\.jsx\\)\\(${Source},\\{category:\\w+,onOpenCaptureSource:\\w+\\}\\)`), x("__medalLinuxMonitor", "{}") + (desktop ? `,${x("__medalLinuxDesktop", "{}")}` : ""))
+        .replace(new RegExp(`\\(0,${J}\\.jsx\\)\\(${Source},\\{category:\\w+,onOpenCaptureSource:\\w+\\}\\)`),
+            desktop ? `${x("__medalLinuxCapture", "{}")},${x("__medalLinuxMode", `{onClose:${onClose}}`)}` : x("__medalLinuxMonitor", "{}"))
         .replace(`(0,${J}.jsx)(${Mic},{})`, x("__medalLinuxMic", "{}"))
         .replace(new RegExp(`(\\(0,${J}\\.jsx\\)\\(\\w+,\\{onOpenCaptureSource:${onOpen})\\}\\)`), `$1,onClose:${onClose}})`);
     // as Medal does for café guests: the box only says it's waiting, and there's no Add Game card
     return components + desktop + addProgram + code.replace(whole, newMenu)
         .replace(waiting, `$1,onClose:__medalLinuxClose$2!0$4(0,${J}.jsxs)("div",{className:"flex flex-col gap-2",children:[$5,${x("__medalLinuxAddProgram", "{onClose:__medalLinuxClose}")}]})`);
+}
+
+/**
+ * "Is this {game}?" after a game's window is picked: Medal's own confirmation dialog, mounted next to the top bar's
+ * capture source dialog (always there in Medal's window). The recorder says when to look (the medal-linux-game-window
+ * event); Yes keeps the window, No picks again. The dialog and button come from their chunks when first needed.
+ */
+function windowQuestionDialog(code) {
+    const mount = /(\w+)&&\(0,(\w+)\.jsx\)\(\w+,\{defaultTab:\1,recorderMode:/;
+    const react = code.match(/\(0,(\w+)\.useState\)\(!1\),\w+=\w+\(\),\w+=\w+==="Auto"/);
+    const m = code.match(mount);
+    if (!m || !react) return code;
+    const [, , J] = m, [, R] = react;
+    const x = (type, props) => `(0,${J}.jsx)(${type},${props})`;
+    const component = `var __medalLinuxWindowAsk=()=>{const[q,setQ]=${R}.useState(null),[ui,setUi]=${R}.useState(null);`
+        + `${R}.useEffect(()=>{const load=()=>MedalIPC.sendRecorderWSRequest("linuxGameWindowQuestion",{}).then(r=>{setQ(r||null);`
+            + `r&&Promise.all([import("./chunks/renderer-ConfirmationDialog.js"),import("./chunks/renderer-Button.js")]).then(([d,b])=>setUi({Dialog:d.t,Button:b.t}))}).catch(()=>{});`
+            + `load();addEventListener("medal-linux-game-window",load);return()=>removeEventListener("medal-linux-game-window",load)},[]);`
+        + `if(!q||!ui)return null;const{Dialog,Button}=ui;`
+        + `const answer=ok=>{setQ(null);MedalIPC.sendRecorderWSRequest("linuxGameWindowAnswer",{ok})};`
+        + `return ${x("Dialog", `{onClose:()=>answer(!0),hideCloseButton:!0,className:"max-w-[440px]",headerLabel:"Is this "+q.game+"?",`
+            + `subHeaderLabel:"Medal is recording the window \u201c"+q.title+"\u201d. Only this window ends up in your clips.",`
+            + `buttonRow:(0,${J}.jsxs)("div",{className:"flex w-full flex-row items-center justify-center gap-4",children:[`
+            + `${x("Button", '{className:"flex-1",variant:"secondary-ghost",onClick:()=>answer(!1),children:"No, pick again"}')},`
+            + `${x("Button", '{className:"flex-1",variant:"primary",onClick:()=>answer(!0),children:"Yes"}')}]})}`)}};`;
+    return component + code.replace(mount, `${x("__medalLinuxWindowAsk", "{}")},$&`);
 }
 
 /** Not every game is detected on Linux: shown with Record Desktop off, in Linux Recording and the top bar menu */
@@ -1058,41 +1101,98 @@ const DESKTOP_SYNC = R => `${R}.useEffect(()=>{const load=()=>MedalIPC.sendRecor
 const DESKTOP_OFF_NOTE = "Not every game is detected on Linux. Make sure yours is under Game detection (Add a running program), or it won't be recorded.";
 
 /**
- * Recorder Settings gets a Record Desktop section right after Recording Mode: a row with Medal's switch. On (the default),
- * the recorder runs all the time; off, only while a game is detected, with a note that not every game is, and a button
- * to Game detection. Without Medal's row and switch, there's no section.
+ * The windows in KDE's screen-sharing restore data (the portal's permission store keeps it per restore token): a
+ * QDataStream of a QVariantMap whose "windows" is a list of { appId, title }. Its strings are a byte length and
+ * UTF-16BE; after the "windows" key they come in pairs. [] for anything else (another desktop's portal).
  */
-function recorderDesktopPage(code) {
-    const end = /\(0,(\w+)\.jsx\)\((\w+),\{\}\)\]\}\);export\{/;
-    const section = code.match(/\(0,\w+\.jsx\)\((\w+),\{header:\(0,\w+\.jsx\)\("div",\{id:\w+\.anchorId,children:\(0,\w+\.jsx\)\((\w+),\{children:/);
-    const react = code.match(/\(0,(\w+)\.useMemo\)/);
-    // Medal's settings row and switch, as its own switch rows on this page use them
-    const row = code.match(/\(0,\w+\.jsx\)\((\w+),\{id:\w+\.anchorId,title:\(0,\w+\.jsx\)\((\w+),\{children:\(0,\w+\.jsx\)\(\w+,\{\.\.\.\w+\.label\}\)\}\),description:\(0,\w+\.jsx\)\((\w+),\{children:\(0,\w+\.jsx\)\(\w+,\{\.\.\.\w+\.description\}\)\}\),handler:\(0,\w+\.jsx\)\((\w+),\{className:"flex items-center gap-3",children:\(0,\w+\.jsx\)\((\w+),\{checked:/);
-    const J = code.match(end)?.[1];
-    if (!J || !section || !react || !row) return code;
-    const [, Section, Header] = section, [, R] = react, [, Row, Title, Desc, Handler, Switch] = row;
-    const x = (type, props) => `(0,${J}.jsx)(${type},${props})`;
-    const note = `(0,${J}.jsxs)("div",{className:"flex items-center gap-3 rounded-lg bg-neutral-0/4 p-3",children:[`
-        + `${x('"span"', `{className:"text-sm text-foreground-300",children:${JSON.stringify(DESKTOP_OFF_NOTE)}}`)},`
-        + `${x('"button"', `{type:"button",onClick:()=>document.getElementById("linux-games")?.scrollIntoView({behavior:"smooth",block:"start"}),`
-            + `className:"ml-auto shrink-0 cursor-pointer rounded-md bg-neutral-0/8 px-3 py-1.5 text-sm text-foreground-0 hover:bg-neutral-0/16",children:"Game detection"}`)}]})`;
-    const component = `var __medalLinuxDesktopSection=()=>{const[o,setO]=${R}.useState(null);`
-        + `${DESKTOP_SYNC(R)}if(!o)return null;`
-        + `const on=o.values.recordDesktop!==!1;`
-        + `const setDesktop=v=>{setO({...o,values:{...o.values,recordDesktop:v}});MedalIPC.sendRecorderWSRequest("linuxSetRecorderOption",{key:"recordDesktop",value:v}).then(r=>{r&&setO(r);dispatchEvent(new Event("medal-linux-record-desktop"))})};`
-        + `return ${x(Section, `{header:${x('"div"', `{id:"linux-record-desktop-section",children:${x(Header, '{children:"Record Desktop"}')}}`)},`
-        + `children:(0,${J}.jsxs)("div",{className:"flex flex-col gap-3",children:[`
-        + x(Row, `{id:"linux-record-desktop",title:${x(Title, '{children:"Record Desktop"}')},`
-            + `description:${x(Desc, '{children:"Records all the time, so you can also clip the desktop and games Medal doesn\'t detect. Turn it off to record only while a game Medal detects is running."}')},`
-            + `handler:${x(Handler, `{className:"flex items-center gap-3",children:${x(Switch, '{checked:on,onCheckedChange:v=>setDesktop(v)}')}}`)}}`)
-        + `,!on&&${note}]})}`)}};`;
-    return component + code.replace(end, `(0,$1.jsx)($2,{}),(0,$1.jsx)(__medalLinuxDesktopSection,{})]});export{`);
+function kdeRestoreWindows(bytes) {
+    const b = Buffer.from(bytes ?? []);
+    const strings = [];
+    for (let i = 0; i + 4 <= b.length;) {
+        const n = b.readUInt32BE(i);
+        if (n > 0 && n < 1024 && n % 2 === 0 && i + 4 + n <= b.length) {
+            const text = Buffer.from(b.subarray(i + 4, i + 4 + n)).swap16().toString("utf16le");
+            if (/^[^\p{C}]+$/u.test(text)) { strings.push(text); i += 4 + n; continue; }
+        }
+        i++;
+    }
+    const at = strings.indexOf("windows");
+    if (at < 0) return [];
+    const rest = strings.slice(at + 1).filter(t => !t.startsWith("QList<"));
+    const out = [];
+    for (let j = 0; j + 1 < rest.length; j += 2) out.push({ appId: rest[j], title: rest[j + 1] });
+    return out;
+}
+
+/** The names a chunk of Medal's exports, read from its app; none when it can't be read */
+function medalChunkExports(file) {
+    try {
+        // (MEDAL_ASAR: Medal's app unpacked, for the tests)
+        const asar = process.env.MEDAL_ASAR || require("path").join(__dirname, "..", "_app.asar");
+        const code = require("fs").readFileSync(require("path").join(asar, "chunks", file), "utf8");
+        return new Set((code.match(/export\{([^}]*)\}/)?.[1] ?? "").split(",").map(e => e.trim().split(/\s+as\s+/).pop()));
+    } catch { return new Set(); }
+}
+
+/** The local name a chunk gives an export it imports from another chunk (`import{t as ie}from"./renderer-X.js"`) */
+function importAlias(code, file, name) {
+    const list = code.match(new RegExp(`import\\{([^}]*)\\}from"\\./${file.replace(/\./g, "\\.")}"`))?.[1];
+    for (const entry of (list ?? "").split(",")) {
+        const [from, as = from] = entry.trim().split(/\s+as\s+/);
+        if (from === name) return as;
+    }
+    return null;
 }
 
 /**
- * Recorder Settings gets a Monitor section (after Record Desktop): a card per monitor showing what it shows (refreshed
+ * Recorder Settings' Recording Mode: Medal's radio cards, one always picked. Record desktop (the monitor, all the
+ * time), Only record the game (Wayland: the game's window through the desktop's screen-sharing dialog; X11: the
+ * monitor while a game runs) and Medal's Recording off. With the game picked, a note that not every game is detected
+ * (the game's window is in place of the monitors, recorderMonitorPage). Medal's radio components come from their own chunks, imported only
+ * when Medal has them (`exportsOf`); otherwise the page stays Medal's.
+ */
+function recorderModesPage(code, exportsOf = medalChunkExports) {
+    const end = /\(0,(\w+)\.jsx\)\((\w+),\{\}\)\]\}\);export\{/;
+    const react = code.match(/\(0,(\w+)\.useMemo\)/);
+    // Medal's settings row, as its own switch rows on this page use it
+    const row = code.match(/\(0,\w+\.jsx\)\((\w+),\{id:\w+\.anchorId,title:\(0,\w+\.jsx\)\((\w+),\{children:\(0,\w+\.jsx\)\(\w+,\{\.\.\.\w+\.label\}\)\}\),description:\(0,\w+\.jsx\)\((\w+),\{children:\(0,\w+\.jsx\)\(\w+,\{\.\.\.\w+\.description\}\)\}\),handler:\(0,\w+\.jsx\)\((\w+),\{className:"flex items-center gap-3",children:/);
+    const J = code.match(end)?.[1];
+    const Modes = importAlias(code, "renderer-RecorderModes.js", "t"), UseSetting = importAlias(code, "renderer-useSetting.js", "t");
+    const Settings = importAlias(code, "renderer-constants-settings.js", "a"), Button = importAlias(code, "renderer-Button.js", "t");
+    if (!J || !react || !row || !Modes || !UseSetting || !Settings || !Button) return code;
+    const place = `(0,${J}.jsx)(${Modes},{})`;
+    if (code.split(place).length !== 2) return code;
+    if (!exportsOf("renderer-FieldsetRootContext.js").has("t") || !exportsOf("renderer-SettingRadioItem.js").has("t")) return code;
+    const [, R] = react, [, Row, Title, Desc, Handler] = row;
+    const x = (type, props) => `(0,${J}.jsx)(${type},${props})`, xs = (type, props) => `(0,${J}.jsxs)(${type},${props})`;
+    const button = (variant, onClick, label) => x(Button, `{variant:"${variant}",size:"sm",onClick:${onClick},children:${label}}`);
+    const send = (key, then = "r=>r&&setO(r)") => `()=>MedalIPC.sendRecorderWSRequest("linuxSetRecorderOption",{key:"${key}",value:!0}).then(${then})`;
+    const radio = (value, label, description) => x("__mlRadio", `{value:"${value}",label:${label},description:${description}}`);
+    const note = xs('"div"', `{className:"flex items-center gap-3 rounded-lg bg-neutral-0/4 p-3",children:[`
+        + `${x('"span"', `{className:"text-sm text-foreground-300",children:${JSON.stringify(DESKTOP_OFF_NOTE)}}`)},`
+        + `${x('"div"', `{className:"ml-auto shrink-0",children:${button("secondary", '()=>document.getElementById("linux-games")?.scrollIntoView({behavior:"smooth",block:"start"})', '"Game detection"')}}`)}]}`);
+    const component = `import{t as __mlFieldset}from"./renderer-FieldsetRootContext.js";import{t as __mlRadio}from"./renderer-SettingRadioItem.js";`
+        + `var __medalLinuxModes=()=>{const[o,setO]=${R}.useState(null);`
+        + `${DESKTOP_SYNC(R)}const{value:rec,set:setRec}=${UseSetting}(${Settings}.RecordingEnabled);if(!o)return ${place};`
+        + `const game=!!o.values.gameOnlyAvailable,mode=rec===!1?"OFF":o.values.recordDesktop!==!1?"DESKTOP":"GAME";`
+        + `const change=v=>{if(v===mode)return;if(v==="OFF")return setRec(!1);if(rec===!1)setRec(!0);if((v==="DESKTOP")===(o.values.recordDesktop!==!1))return;`
+        + `const d=v==="DESKTOP";setO({...o,values:{...o.values,recordDesktop:d,gameOnly:game&&!d}});`
+        + `MedalIPC.sendRecorderWSRequest("linuxSetRecorderOption",{key:"recordDesktop",value:d}).then(r=>{r&&setO(r);dispatchEvent(new Event("medal-linux-record-desktop"))})};`
+        + `return ${xs('"div"', `{id:"linux-recording-mode",className:"flex flex-col gap-4",children:[`
+            + `${xs("__mlFieldset", `{name:"recording-mode",value:mode,className:"gap-4",onValueChange:change,children:[`
+                + `${radio("DESKTOP", '"Record desktop"', '"Your whole monitor, all the time."')},`
+                + `${radio("GAME", 'game?"Only record the game":"Only while playing"', `game?"Just the game\u2019s window while you play. You pick it once per game.":"Your monitor, only while a game Medal detects is running."`)},`
+                + `${radio("OFF", '"Recording off"', '"Nothing is recorded, so you can\u2019t clip."')}]}`)},`
+            + `mode==="GAME"&&${note}]}`)}};`;
+    return component + code.replace(place, x("__medalLinuxModes", "{}"));
+}
+
+/**
+ * Recorder Settings gets a Monitor section (after Recording Mode): a card per monitor showing what it shows (refreshed
  * every few seconds while the page is open); clicking one records that monitor. It's Medal's MonitorDeviceName, as on
- * the Screen Recording page it replaces, and the same as the top bar menu's Monitor.
+ * the Screen Recording page it replaces, and the same as the top bar menu's Monitor. While only the game is recorded
+ * (Wayland), it's the Game window section instead: one card like a monitor's, with the game's art and the window it
+ * records, and Medal's buttons to pick it again or forget every game's.
  */
 function recorderMonitorPage(code) {
     const end = /\(0,(\w+)\.jsx\)\((\w+),\{\}\)\]\}\);export\{/;
@@ -1100,19 +1200,38 @@ function recorderMonitorPage(code) {
     const react = code.match(/\(0,(\w+)\.useMemo\)/);
     const J = code.match(end)?.[1];
     if (!J || !section || !react) return code;
-    const [, Section, Header] = section, [, R] = react;
-    const card = `c=>(0,${J}.jsxs)("button",{type:"button",onClick:()=>change(c.value),`
-        + `className:"flex w-60 cursor-pointer flex-col gap-2 rounded-lg border-2 p-2 text-left "+(c.value===o.values.monitor?"border-success-500":"border-stroke-0/16 hover:border-stroke-0/32"),children:[`
-        + `shots[c.value]?(0,${J}.jsx)("img",{src:shots[c.value],alt:"",className:"aspect-video w-full rounded-md object-cover"}):(0,${J}.jsx)("div",{className:"aspect-video w-full rounded-md bg-neutral-0/8"}),`
-        + `(0,${J}.jsx)("span",{className:"text-sm",children:c.label})]},c.value)`;
+    const [, Section, Header] = section, [, R] = react, Button = importAlias(code, "renderer-Button.js", "t");
+    const x = (type, props) => `(0,${J}.jsx)(${type},${props})`, xs = (type, props) => `(0,${J}.jsxs)(${type},${props})`;
+    const cardClass = on => `"flex w-60 flex-col gap-2 rounded-lg border-2 p-2 text-left "+(${on}?"border-success-500":"border-stroke-0/16")`;
+    const card = `c=>${xs('"button"', `{type:"button",onClick:()=>change(c.value),className:${cardClass("c.value===o.values.monitor")}+" cursor-pointer"+(c.value===o.values.monitor?"":" hover:border-stroke-0/32"),children:[`
+        + `shots[c.value]?${x('"img"', '{src:shots[c.value],alt:"",className:"aspect-video w-full rounded-md object-cover"}')}:${x('"div"', '{className:"aspect-video w-full rounded-md bg-neutral-0/8"}')},`
+        + `${x('"span"', '{className:"text-sm",children:c.label}')}]},c.value`)}`;
+    // the game's window: a row like Game detection's (the game's art or a gamepad, the game, what's recorded), and
+    // Medal's buttons to pick it again or forget every game's
+    const icon = code.match(/\(0,\w+\.jsx\)\((\w+),\{shape:"[\w-]+",size:\d+,className:/)?.[1];
+    const send = key => `()=>MedalIPC.sendRecorderWSRequest("linuxSetRecorderOption",{key:"${key}",value:!0}).then(r=>r&&setO(r))`;
+    const button = (variant, key, label) => Button ? x(Button, `{variant:"${variant}",size:"sm",onClick:${send(key)},children:"${label}"}`) : "null";
+    const art = `o.values.playingIcon?${x('"img"', '{src:o.values.playingIcon,alt:"",className:"shrink-0 rounded-md object-cover",style:{width:48,height:48}}')}`
+        + `:${x('"span"', `{className:"flex shrink-0 items-center justify-center rounded-md bg-neutral-0/8",style:{width:48,height:48},children:${icon ? x(icon, '{shape:"game-filled",size:24,className:"text-foreground-300"}') : "null"}}`)}`;
+    const status = `g?${xs('"span"', `{className:"flex items-center gap-1.5 truncate text-xs text-foreground-300",children:[`
+            + `${x('"span"', '{className:"size-2 shrink-0 rounded-full bg-success-500"}')},"Recording the window “"+g.title+"”"]}`)}`
+        + `:${x('"span"', '{className:"truncate text-xs text-foreground-300",children:p?"Pick its window in your desktop’s dialog":"Medal asks for its window the first time you play a game"}')}`;
+    const gameCard = `(()=>{const g=o.values.gameWindow,p=o.values.playing;return ${xs('"div"', `{className:"flex items-center gap-3 rounded-lg bg-neutral-0/4 p-3",children:[${art},`
+        + `${xs('"div"', `{className:"flex min-w-0 flex-1 flex-col gap-0.5",children:[${x('"span"', '{className:"truncate text-sm font-medium text-foreground-0",children:p||"No game running"}')},${status}]}`)},`
+        + `${xs('"div"', `{className:"flex shrink-0 items-center gap-2",children:[p&&${button("secondary", "repickGameWindow", "Pick again")},${button("secondary-ghost", "forgetGameWindows", "Forget all")}]}`)}]}`)}})()`;
     const component = `var __medalLinuxMonitorSection=()=>{const[o,setO]=${R}.useState(null),[shots,setShots]=${R}.useState({});`
-        + `${R}.useEffect(()=>{MedalIPC.sendRecorderWSRequest("linuxRecorderOptions",{}).then(r=>r&&setO(r));`
-        + `const shoot=()=>MedalIPC.sendRecorderWSRequest("linuxMonitorPreviews",{}).then(r=>r&&setShots(r));shoot();const t=setInterval(shoot,5000);return()=>clearInterval(t)},[]);`
+        + `${R}.useEffect(()=>{const load=()=>MedalIPC.sendRecorderWSRequest("linuxRecorderOptions",{}).then(r=>(r&&setO(r),r));`
+        + `const shoot=()=>MedalIPC.sendRecorderWSRequest("linuxMonitorPreviews",{}).then(r=>r&&setShots(r));`
+        // every few seconds: the options (the game and its window), and the monitors' pictures while they're shown
+        + `const tick=()=>load().then(r=>{if(!r?.values?.gameOnly)shoot()});tick();const t=setInterval(tick,5000);`
+        + `addEventListener("medal-linux-record-desktop",tick);return()=>{clearInterval(t);removeEventListener("medal-linux-record-desktop",tick)}},[]);`
         + `const monitor=o?.fields.find(f=>f.key==="monitor");if(!monitor)return null;`
         + `const change=v=>{if(v===o.values.monitor)return;setO({...o,values:{...o.values,monitor:v}});MedalIPC.sendRecorderWSRequest("linuxSetRecorderOption",{key:"monitor",value:v}).then(r=>r&&setO(r))};`
-        + `return(0,${J}.jsx)(${Section},{header:(0,${J}.jsx)("div",{id:"linux-monitor",children:(0,${J}.jsx)(${Header},{children:"Monitor"})}),`
-        + `children:(0,${J}.jsxs)("div",{className:"flex flex-col gap-3",children:[(0,${J}.jsx)("span",{className:"text-sm text-foreground-300",children:"The monitor Medal records. On Linux it always records a whole monitor, also while you play."}),`
-        + `(0,${J}.jsx)("div",{className:"flex flex-wrap gap-3",children:monitor.choices.map(${card})})]})})};`;
+        + `if(o.values.gameOnly)return ${x(Section, `{header:${x('"div"', `{id:"linux-monitor",children:${x(Header, '{children:"Game window"}')}}`)},`
+            + `children:${xs('"div"', `{className:"flex flex-col gap-3",children:[${x('"span"', '{className:"text-sm text-foreground-300",children:"While you play, Medal records only this window."}')},${gameCard}]}`)}}`)};`
+        + `return ${x(Section, `{header:${x('"div"', `{id:"linux-monitor",children:${x(Header, '{children:"Monitor"}')}}`)},`
+        + `children:${xs('"div"', `{className:"flex flex-col gap-3",children:[${x('"span"', '{className:"text-sm text-foreground-300",children:"The monitor Medal records."}')},`
+        + `${x('"div"', `{className:"flex flex-wrap gap-3",children:monitor.choices.map(${card})}`)}]}`)}}`)}};`;
     return component + code.replace(end, `(0,$1.jsx)($2,{}),(0,$1.jsx)(__medalLinuxMonitorSection,{})]});export{`);
 }
 
@@ -1287,6 +1406,13 @@ function install() {
         fs.writeFileSync(optionsFile, JSON.stringify(options, null, 4) + "\n");
     };
     let fields = GSR_FIELDS, screens = [], devices = null;
+    const wayland = process.env.XDG_SESSION_TYPE === "wayland" || !!process.env.WAYLAND_DISPLAY;
+    // Only record the game (Wayland): the game's window through the desktop's screen-sharing portal, one restore token
+    // per game, so the desktop asks for each game's window once
+    // (on Wayland it's the other half of Record Desktop: one of the two is always on)
+    const gameOnly = () => wayland && !recordDesktop();
+    const gameWindowsDir = path.join(path.dirname(optionsFile), "game-windows");
+    let windowDeclined = null; // the game session whose window wasn't picked: the monitor for the rest of it
 
     const onPath = cmd => (process.env.PATH || "").split(":").some(d => {
         try { fs.accessSync(path.join(d, cmd), fs.constants.X_OK); return true; } catch { return false; }
@@ -1330,6 +1456,8 @@ function install() {
     const recording = () => !!ws && medal.RecordingEnabled !== false && (recordDesktop() || !!game);
 
     function startGsr() {
+        // the clip hotkeys are bound while Medal records (a game starting, with only the game recorded)
+        whenReady(registerHotkeys);
         if (!medal.ClipFolder) return;
         if (!recording()) return stopGsr();
         const outputDir = path.join(medal.ClipFolder, "Clips", "Screen Recording");
@@ -1339,7 +1467,13 @@ function install() {
         warnNoNewPrivs();
         fs.mkdirSync(how.socketDir, { recursive: true });
         const socket = path.join(how.socketDir, `medaltv-gsr-${process.pid}.sock`);
-        const args = [...how.pre, ...gsrArgs(medal, options, { outputDir, ipcSocket: socket, monitors: screens, audio: devices })];
+        const windowGame = gameOnly() && game && game.sessionId !== windowDeclined ? game : null;
+        let gameWindow = null;
+        if (windowGame) {
+            fs.mkdirSync(gameWindowsDir, { recursive: true });
+            gameWindow = gameWindowToken(windowGame);
+        }
+        const args = [...how.pre, ...gsrArgs(medal, options, { outputDir, ipcSocket: socket, monitors: screens, audio: devices, gameWindow })];
         if (gsr && gsrRunning === args.join("\0")) return;
         stopGsr();
         // the one before still has the control socket: started now, the new one can't listen on it and quits
@@ -1354,7 +1488,9 @@ function install() {
         const withParent = onPath("setpriv") ? ["setpriv", "--pdeathsig", "INT", "--"] : [];
         const [cmd, ...cmdArgs] = [...withParent, how.cmd, ...args];
         const child = spawn(cmd, cmdArgs, { stdio: ["ignore", "pipe", "pipe"] });
+        const startedAt = Date.now();
         gsr = child;
+        if (windowGame) watchGameWindow(child, windowGame, gameWindow, startedAt);
         const out = d => String(d).trim().split("\n").forEach(l => l && log("gsr:", l));
         child.stdout.on("data", out);
         child.stderr.on("data", out);
@@ -1363,10 +1499,95 @@ function install() {
             if (gsr !== child) return;
             gsr = null;
             if (code === null && signal === null) return; // never started (the error above)
-            warn(`gpu-screen-recorder stopped (${signal ?? code}); restarting in 5 s`);
+            // the game's window, gone within moments: its share dialog was closed (or the desktop has no portal).
+            // Starting again would ask again and again, so the monitor for the rest of this game.
+            if (windowGame && code !== 0 && Date.now() - startedAt < 60000 && game?.sessionId === windowGame.sessionId) {
+                windowDeclined = windowGame.sessionId;
+                warn(`no window picked for ${windowGame.categoryName}; recording the monitor until it ends`);
+            } else warn(`gpu-screen-recorder stopped (${signal ?? code}); restarting in 5 s`);
             recorderStopped();
-            setTimeout(() => { if (!gsr && recording()) { gsrRunning = ""; startGsr(); } }, 5000);
+            setTimeout(() => {
+                // the game's window closed with the game: game detection goes back to the monitor (asking for a
+                // window that's gone would open the dialog)
+                if (windowGame && game?.sessionId === windowGame.sessionId && !runningGames(scanProcs()).some(g => g.key === windowGame.key)) return;
+                if (!gsr && recording()) { gsrRunning = ""; startGsr(); }
+            }, 5000);
         });
+    }
+
+    const gameWindowToken = g => path.join(gameWindowsDir, `${String(g.categoryId).replace(/[^\w.-]/g, "_")}.token`);
+    let pickedWindow = null; // { sessionId, game, appId, title }: what the game's window share records
+
+    /**
+     * The game's window through the screen-sharing portal. Once the desktop has given a token, the window it saved
+     * (KDE's restore data) is what Medal shows; a window just picked (no token before) Medal asks about.
+     */
+    function watchGameWindow(child, g, token, startedAt) {
+        const fresh = !fs.existsSync(token);
+        let tries = 0;
+        const check = async () => {
+            if (gsr !== child || game?.sessionId !== g.sessionId) return;
+            let stat = null;
+            try { stat = fs.statSync(token); } catch {}
+            // the token gpu-screen-recorder writes once the desktop answers; one from before, after a few tries
+            if (!stat || (stat.mtimeMs < startedAt - 1000 && tries < 3)) return ++tries < 40 && setTimeout(check, 3000);
+            const win = await savedWindow(fs.readFileSync(token, "utf8").trim()).catch(e => (warn("picked window:", e.message), null));
+            if (!win) return;
+            pickedWindow = { sessionId: g.sessionId, game: g.categoryName, ...win };
+            log(`recording window "${win.title}" (${win.appId}) for ${g.categoryName}`);
+            if (fresh) askAboutWindow(g, win);
+        };
+        setTimeout(check, 2000);
+    }
+
+    /**
+     * After a window is picked for a game, Medal asks in its own window whether it's the game (the top bar's dialog,
+     * windowQuestionDialog): yes keeps it, no picks again. Medal comes up for it, and goes back as it was after.
+     */
+    let question = null; // { sessionId, game, title, appId, then: "hide" | "minimize" | null }
+    function askAboutWindow(g, win) {
+        const w = mainWindow();
+        if (!w) return;
+        question = { sessionId: g.sessionId, game: g.categoryName, title: win.title, appId: win.appId,
+            then: !w.isVisible() ? "hide" : w.isMinimized() ? "minimize" : null };
+        w.show();
+        w.focus();
+        w.webContents.executeJavaScript('dispatchEvent(new Event("medal-linux-game-window"))').catch(() => {});
+    }
+    const openQuestion = () => question && game?.sessionId === question.sessionId && gameOnly()
+        ? { game: question.game, title: question.title, appId: question.appId } : null;
+    function answerQuestion({ ok } = {}) {
+        const q = question;
+        question = null;
+        if (!q) return null;
+        const w = mainWindow();
+        if (q.then === "hide") w?.hide();
+        else if (q.then === "minimize") w?.minimize();
+        log(ok ? `${q.game}'s window is "${q.title}"` : `"${q.title}" isn't ${q.game}; picking again`);
+        if (!ok && game?.sessionId === q.sessionId) repickGameWindow();
+        return true;
+    }
+    /** The window KDE saved for a restore token: { appId, title }, or null (another desktop, or not saved) */
+    async function savedWindow(token) {
+        if (!token) return null;
+        const bus = await portal.sessionBus();
+        try {
+            const [, data] = await bus.call("org.freedesktop.impl.portal.PermissionStore", "/org/freedesktop/impl/portal/PermissionStore",
+                "org.freedesktop.impl.portal.PermissionStore", "Lookup", "ss", ["screencast", token]);
+            const [desktop, , blob] = Array.isArray(data) ? data : [];
+            return desktop === "KDE" ? kdeRestoreWindows(blob)[0] ?? null : null;
+        } finally { bus.close(); }
+    }
+    /** Forgets the running game's window and asks for it again */
+    function repickGameWindow() {
+        if (!game || !gameOnly()) return;
+        fs.rmSync(gameWindowToken(game), { force: true });
+        windowDeclined = null;
+        pickedWindow = null;
+        question = null;
+        log(`picking ${game.categoryName}'s window again`);
+        stopGsr();
+        startGsr();
     }
 
     // Started with no_new_privs (by Electron's app.relaunch(), which loader.js replaces, or by a sandboxing launcher),
@@ -1475,11 +1696,14 @@ function install() {
 
     const icon = path.join(process.resourcesPath, "..", "..", "medal.png");
     /** A notice that something went wrong; shown even with Medal's notifications off, as it's about lost clips */
+    /** Medal's own window (not its overlay) */
+    const mainWindow = () => BrowserWindow.getAllWindows().find(w => !w.isDestroyed() && w.getTitle() !== "" && !/overlay/i.test(w.getTitle()))
+        ?? BrowserWindow.getAllWindows().find(w => !w.isDestroyed()) ?? null;
     function problemNotice(title, body) {
         if (!Notification.isSupported()) return;
         const n = new Notification({ title, body, ...(fs.existsSync(icon) ? { icon } : {}) });
         n.on("click", () => {
-            const win = BrowserWindow.getAllWindows().find(w => !w.isDestroyed() && w.getTitle() !== "" && !/overlay/i.test(w.getTitle())) ?? BrowserWindow.getAllWindows()[0];
+            const win = mainWindow();
             win?.show();
             win?.focus();
         });
@@ -1620,7 +1844,7 @@ function install() {
     async function clip(seconds) {
         if (!gsr && !recordDesktop() && !game && medal.RecordingEnabled !== false) {
             log("clip hotkey: not recording, Record Desktop is off and no game is running");
-            problemNotice("Not recording", "Record Desktop is off, so Medal only records while you play a game it detects. Turn it on in Settings › Linux Recording to clip anything.");
+            problemNotice("Not recording", "Medal only records while you play a game it detects. Choose Record desktop in Settings › Linux Recording to clip anything.");
             return;
         }
         clipSound().catch(() => {});
@@ -1647,7 +1871,6 @@ function install() {
     // hotkey with its keys in its id, so the desktop (KDE Plasma's System Settings too) follows changes made in Medal.
     // Elsewhere, or with no portal, they're Electron's. Each change is a round trip to the desktop, so they're only
     // bound again when Medal's clip hotkeys change.
-    const wayland = process.env.XDG_SESSION_TYPE === "wayland" || !!process.env.WAYLAND_DISPLAY;
     let shortcutPortal = null, portalClips = new Map();
     function getPortal() {
         if (!wayland) return Promise.resolve(null);
@@ -1781,13 +2004,28 @@ function install() {
         startGsr();
         return { ...(devices ?? audioDevices("")), values: audioOptions(options, devices) };
     }
-    const optionValues = () => ({ ...gsrOptions(options, fields), recordDesktop: recordDesktop() });
+    const optionValues = () => ({ ...gsrOptions(options, fields), recordDesktop: recordDesktop(), gameOnly: gameOnly(), gameOnlyAvailable: wayland,
+        playing: game?.categoryName ?? null, playingIcon: game ? gameIcon(game.categoryId) : null,
+        gameWindow: pickedWindow && game && pickedWindow.sessionId === game.sessionId ? { game: pickedWindow.game, title: pickedWindow.title } : null });
     async function recorderOptions() {
         await findMonitors();
         if (!screens.length) return { fields, values: optionValues() };
         return { fields: [monitorField(screens), ...fields], values: { monitor: captureTarget(medal.MonitorDeviceName, screens), ...optionValues() } };
     }
     async function setRecorderOption({ key, value } = {}) {
+        if (key === "repickGameWindow") {
+            repickGameWindow();
+            return recorderOptions();
+        }
+        if (key === "forgetGameWindows") {
+            // each game's window is asked for again; the one playing now right away
+            fs.rmSync(gameWindowsDir, { recursive: true, force: true });
+            windowDeclined = null;
+            pickedWindow = null;
+            log("forgot the games' windows");
+            if (game && gameOnly()) { stopGsr(); startGsr(); }
+            return recorderOptions();
+        }
         if (key === "recordDesktop") {
             if (typeof value !== "boolean") return null;
             saveOptions({ ...options, recordDesktop: value });
@@ -1971,7 +2209,7 @@ function install() {
             const ended = game;
             game = null;
             log(`game ended: ${ended.categoryName}`);
-            if (!recordDesktop()) startGsr(); // stops it
+            startGsr(); // stops it, or goes back to the monitor
             await call("gameState", { contexts: [], sessionId: ended.sessionId }).catch(() => {});
             await call("gameEnded", { categoryId: ended.categoryId, categoryName: ended.categoryName }).catch(() => {});
         }
@@ -1984,7 +2222,7 @@ function install() {
             const categoryName = found.categoryName ?? info?.(categoryId)?.categoryName ?? found.name;
             game = { ...found, categoryId, categoryName, sessionId: randomUUID() };
             log(`game started: ${categoryName} (${found.key}, Medal ${categoryId})`);
-            if (!recordDesktop()) startGsr();
+            startGsr();
             await call("gameStarted", { categoryId, categoryName }).catch(e => warn("gameStarted:", e.message));
             if (game.known === "roblox") await checkRoblox(true);
             else await call("gameState", { sessionId: game.sessionId, contexts: gameContexts() }).catch(e => warn("gameState:", e.message));
@@ -2101,6 +2339,8 @@ function install() {
             // Sound Alerts › Clipping Sound Alerts: the speaker button next to each sound plays it
             case "soundAlertTest": playSound(soundFile(params?.clipSoundPath)).catch(() => {}); return {};
             case "linuxRecorderOptions": return recorderOptions();
+            case "linuxGameWindowQuestion": return openQuestion();
+            case "linuxGameWindowAnswer": return answerQuestion(params);
             case "linuxMonitorPreviews": return monitorPreviews();
             case "activeDisplays": return findMonitors().then(() => activeDisplays(screens));
             case "linuxSetRecorderOption": return setRecorderOption(params);
@@ -2166,7 +2406,7 @@ function install() {
 }
 
 module.exports = {
-    HOOK, PATCHES, hideIds, barePage, recordingPage, RECORDING_PAGES, searchResults, searchList, searchEntries, SEARCH_ROWS, recorderGamesPage, programName, flatpakApp, programWords, programGames, pickablePrograms, robloxPlace, robloxPlayerLog, macApp, KNOWN_GAMES, winePath, gameFolderNames, sameGame, wineGames, libraryTitles, libraryInstalls, bottlesPrograms, WINE_HELPERS, monitorField, MOVED_REDIRECT, QUALITY_PRESETS, clipSizes, editorBitrates, recorderDesktopPage, recorderMonitorPage, DESKTOP_OFF_NOTE, statusMenu, otherRecorders, otherRecordersText, exposeGameLookup, robloxSubgame, vdfValues, steamAppId, UI_PATCHES, GSR_FIELDS, patchRecorder, qualityPage, applySettings, hotkeys, clipLength, accelerator,
+    HOOK, PATCHES, kdeRestoreWindows, recorderModesPage, importAlias, windowQuestionDialog, hideIds, barePage, recordingPage, RECORDING_PAGES, searchResults, searchList, searchEntries, SEARCH_ROWS, recorderGamesPage, programName, flatpakApp, programWords, programGames, pickablePrograms, robloxPlace, robloxPlayerLog, macApp, KNOWN_GAMES, winePath, gameFolderNames, sameGame, wineGames, libraryTitles, libraryInstalls, bottlesPrograms, WINE_HELPERS, monitorField, MOVED_REDIRECT, QUALITY_PRESETS, clipSizes, editorBitrates, recorderMonitorPage, DESKTOP_OFF_NOTE, statusMenu, otherRecorders, otherRecordersText, exposeGameLookup, robloxSubgame, vdfValues, steamAppId, UI_PATCHES, GSR_FIELDS, patchRecorder, qualityPage, applySettings, hotkeys, clipLength, accelerator,
     keyName, heldModifiers, gsrOptions, gsrArgs, audioDevices, audioOptions, audioTracks, titleTracksArgs, rebuildHeaderArgs, rebuiltAvcc, headerMismatch, mp4Avcc, avccSets, packetSets, TRACK_TITLES, audioPage, monitors, activeDisplays, captureTarget, medalResolution, medalDefaults,
     medalCodecs, install,
 };

@@ -29,6 +29,7 @@ test("patchRecorder changes nothing unless every patch matches", () => {
 
 const asar = process.env.MEDAL_ASAR;
 const read = file => readFileSync(path.join(asar, file), "utf8");
+let windowAsk;
 test("the patches match Medal's code", { skip: !asar || !existsSync(asar) }, () => {
     const main = read("main.min.js");
     assert.deepEqual(r.patchRecorder(main).failed, []);
@@ -62,7 +63,8 @@ test("the patches match Medal's code", { skip: !asar || !existsSync(asar) }, () 
     assert.match(quality, /=1440,\w+=120,\w+=50,/);
     const rs = r.UI_PATCHES["chunks/renderer-RecorderSettings.js"];
     const recorderPage = rs.reduce((code, [, find, replace]) => typeof find === "function" ? find(code) : code.replace(find, replace), read("chunks/renderer-RecorderSettings.js"));
-    assert.match(recorderPage, /\(0,\w+\.jsx\)\(\w+,\{\}\),\(0,\w+\.jsx\)\(__medalLinuxDesktopSection,\{\}\),\(0,\w+\.jsx\)\(__medalLinuxMonitorSection,\{\}\),\(0,\w+\.jsx\)\(__medalLinuxGamesSection,\{\}\)\]\}\);export\{/);
+    assert.match(recorderPage, /children:\(0,\w+\.jsx\)\(__medalLinuxModes,\{\}\)\}\)/);
+    assert.match(recorderPage, /\(0,\w+\.jsx\)\(\w+,\{\}\),\(0,\w+\.jsx\)\(__medalLinuxMonitorSection,\{\}\),\(0,\w+\.jsx\)\(__medalLinuxGamesSection,\{\}\)\]\}\);export\{/);
     assert.ok(r.audioPage(read("chunks/renderer-Audio.js")).includes("(__medalLinuxAudio,{})"));
     // the Recording page: every patch of each file, in order, still leaves the parts it needs
     const all = file => r.UI_PATCHES[file].reduce((code, [, find, replace]) => typeof find === "function" ? find(code) : code.replace(find, replace), read(file));
@@ -71,8 +73,13 @@ test("the patches match Medal's code", { skip: !asar || !existsSync(asar) }, () 
     for (const page of r.RECORDING_PAGES) assert.match(all(`chunks/renderer-${page}.js`), /=p=>!p\?\.bare\?\(0,\w+\.jsx\)\(__medalLinuxMoved,\{\}\):\(0,\w+\.jsxs\)\(\w+\.Fragment,\{children:\[null&&/, page);
     assert.match(all("chunks/renderer-SettingsLayout.js"), /\{to:"\/settings\/capture-hotkeys",children:"Linux Recording"\}/);
     const menu = r.statusMenu(read("renderer.min.js"));
-    for (const part of ["(__medalLinuxMonitor,{}),(0,s.jsx)(__medalLinuxDesktop,{})", "(__medalLinuxMic,{})"]) assert.ok(menu.includes(part), part);
-    assert.match(menu, /var __medalLinuxDesktop=.*handler:\(0,\w+\.jsx\)\(\w+,\{checked:on,onCheckedChange:change\}\)/);
+    for (const part of ["(__medalLinuxCapture,{}),(0,s.jsx)(__medalLinuxMode,{onClose:", "(__medalLinuxMic,{})"]) assert.ok(menu.includes(part), part);
+    assert.match(menu, /var __medalLinuxMode=.*"aria-label":"Change recording mode"/);
+    // Medal's router is in memory: the menu's links go through it
+    assert.ok(menu.includes('const go=()=>{(location.hash="#",location.hash="#/settings/capture-hotkeys#linux-recording-mode",globalThis.dataRouter?.promise.then(r=>r.state.location.pathname!=="/settings/capture-hotkeys"&&r.navigate("/settings/capture-hotkeys")));onClose?.()}'));
+    assert.ok(menu.includes('location.hash="#/settings/capture-hotkeys#linux-games",globalThis.dataRouter'));
+    assert.match(menu, /var __medalLinuxCapture=.*return ?\(0,\w+\.jsx\)\(__medalLinuxMonitor,\{\}\)/);
+    assert.match(windowAsk = r.windowQuestionDialog(read("renderer.min.js")), /\(0,\w+\.jsx\)\(__medalLinuxWindowAsk,\{\}\),\w+&&\(0,\w+\.jsx\)\(\w+,\{defaultTab:/);
     assert.match(menu, /RecordingEnabled\),\w+=!0/);
     assert.match(menu, /onOpenCaptureSource:\w+,onClose:__medalLinuxClose\}/);
     assert.match(menu, /\(0,\w+\.jsx\)\(__medalLinuxAddProgram,\{onClose:__medalLinuxClose\}\)\]\}\)/);
@@ -191,6 +198,26 @@ test("gsrArgs follows Medal's settings and the gpu-screen-recorder options", () 
     assert.equal(get(other, "-replay-storage"), "ram");
     assert.equal(get(other, "-cursor"), "yes");
     assert.ok(!other.includes("-s"));
+});
+
+test("only the game: its window through the screen-sharing portal, restored with its token", () => {
+    const get = (a, flag) => a[a.indexOf(flag) + 1];
+    const where = { outputDir: "/clips", ipcSocket: "/s", monitors: [{ name: "DP-1", width: 2560, height: 1440 }] };
+    const game = r.gsrArgs({ MonitorDeviceName: "DP-1", Resolution: { width: 1920, height: 1080 } }, {}, { ...where, gameWindow: "/cfg/game-windows/123.token" });
+    assert.equal(get(game, "-w"), "portal");
+    assert.equal(get(game, "-restore-portal-session"), "yes");
+    assert.equal(get(game, "-portal-session-token-filepath"), "/cfg/game-windows/123.token");
+    assert.equal(get(game, "-s"), "1920x1080");
+    const desktop = r.gsrArgs({ MonitorDeviceName: "DP-1" }, {}, where);
+    assert.equal(get(desktop, "-w"), "DP-1");
+    assert.ok(!desktop.includes("-restore-portal-session"));
+});
+
+test("the window KDE saved for a restore token", () => {
+    // KDE's restore data for osu!'s window, as the portal's permission store gives it
+    const blob = Buffer.from("000000040000000e006f0075007400700075007400730000000900000000000000000c0072006500670069006f006e00000013000000000000000000ffffffffffffffff00000016007600690072007400750061006c00530069007a0065000000150000000780000004380000000e00770069006e0064006f00770073000100000000000019514c6973743c57696e646f77526573746f7265496e666f3e00000000010000001400730068002e007000700079002e006f0073007500000008006f007300750021", "hex");
+    assert.deepEqual(r.kdeRestoreWindows([...blob]), [{ appId: "sh.ppy.osu", title: "osu!" }]);
+    assert.deepEqual(r.kdeRestoreWindows([]), []);
 });
 
 test("audio: devices, choices and tracks", () => {
@@ -433,8 +460,8 @@ test("our settings are search entries on Linux Recording", () => {
         assert.equal(e.id, `/settings/capture-hotkeys#${e.anchorId}`);
     }
     assert.ok(entries.find(e => e.anchorId === "linux-games").searchableLabel.includes("add a running program"));
-    const desktop = entries.find(e => e.anchorId === "linux-record-desktop");
-    assert.equal(desktop.displayLabel, "Record Desktop");
+    const desktop = entries.find(e => e.anchorId === "linux-recording-mode");
+    assert.equal(desktop.displayLabel, "Only record the game");
     assert.deepEqual(desktop.parentLabels, ["Linux Recording", "Recorder Settings"]);
     assert.ok(desktop.searchableLabel.includes("game launch"));
     const list = r.searchList("x=({storageSettingsV2:m=!1}={})=>[...a()]");
@@ -582,17 +609,40 @@ test("recordingPage renames Capture Hotkeys and adds the other pages, or leaves 
     assert.equal(r.recordingPage(page("M")), page("M"));
 });
 
-test("Recorder Settings gets a Record Desktop section with Medal's row and switch, or none without them", () => {
-    const section = 'f=()=>(0,e.jsx)(S,{header:(0,e.jsx)("div",{id:A.anchorId,children:(0,e.jsx)(H,{children:1})})}),u=(0,R.useMemo)';
+test("Recording Mode: Medal's radio cards for the desktop, only the game, or off; or Medal's own without them", () => {
+    const imports = 'import{t as w}from"./renderer-Button.js";import{a as R,t as _}from"./renderer-constants-settings.js";import{t as u}from"./renderer-useSetting.js";import{t as ie}from"./renderer-RecorderModes.js";';
     const row = 'g=()=>(0,e.jsx)(j,{id:v.anchorId,title:(0,e.jsx)(m,{children:(0,e.jsx)(t,{...v.label})}),description:(0,e.jsx)(x,{children:(0,e.jsx)(t,{...v.description})}),handler:(0,e.jsx)(G,{className:"flex items-center gap-3",children:(0,e.jsx)(E,{checked:s??!1,onCheckedChange:a})})})';
-    const end = "k=()=>(0,e.jsxs)(P,{children:[(0,e.jsx)(M,{})]});export{k};";
-    const out = r.recorderDesktopPage(`${section},${row};${end}`);
-    assert.ok(out.includes('(0,e.jsx)(j,{id:"linux-record-desktop",title:(0,e.jsx)(m,{children:"Record Desktop"})'));
-    assert.ok(out.includes('(0,e.jsx)(E,{checked:on,onCheckedChange:v=>setDesktop(v)})'));
-    assert.ok(out.includes('key:"recordDesktop",value:v'));
-    assert.ok(out.includes(JSON.stringify(r.DESKTOP_OFF_NOTE)) && out.includes('getElementById("linux-games")'));
-    assert.ok(out.endsWith("(0,e.jsx)(M,{}),(0,e.jsx)(__medalLinuxDesktopSection,{})]});export{k};"));
-    // the Monitor section goes after it
-    assert.ok(r.recorderMonitorPage(out).endsWith("(__medalLinuxDesktopSection,{}),(0,e.jsx)(__medalLinuxMonitorSection,{})]});export{k};"));
-    assert.equal(r.recorderDesktopPage(`${section};${end}`), `${section};${end}`);
+    const section = 'xe=()=>(0,e.jsx)(f,{header:(0,e.jsx)("div",{id:M.anchorId,children:(0,e.jsx)(p,{children:1})}),children:(0,e.jsx)(ie,{})}),q=(0,d.useMemo)';
+    const end = "k=()=>(0,e.jsxs)(P,{children:[(0,e.jsx)(xe,{})]});export{k};";
+    const code = `${imports}var ${row},${section};${end}`;
+    const has = () => new Set(["t"]);
+    const out = r.recorderModesPage(code, has);
+    assert.ok(out.startsWith('import{t as __mlFieldset}from"./renderer-FieldsetRootContext.js";import{t as __mlRadio}from"./renderer-SettingRadioItem.js";'));
+    assert.ok(out.includes('children:(0,e.jsx)(__medalLinuxModes,{})})'));
+    assert.ok(out.includes('u(R.RecordingEnabled)'));
+    assert.ok(out.includes('(0,e.jsx)(__mlRadio,{value:"DESKTOP",label:"Record desktop"'));
+    assert.ok(out.includes('value:"GAME",label:game?"Only record the game":"Only while playing"'));
+    assert.ok(out.includes('value:"OFF",label:"Recording off"'));
+    assert.ok(out.includes(JSON.stringify(r.DESKTOP_OFF_NOTE)));
+    // the Monitor section goes after it; for the game's window, a Game window card with Medal's buttons
+    const monitor = r.recorderMonitorPage(out);
+    assert.ok(monitor.endsWith("(0,e.jsx)(xe,{}),(0,e.jsx)(__medalLinuxMonitorSection,{})]});export{k};"));
+    assert.ok(monitor.includes('if(o.values.gameOnly)return') && monitor.includes('children:"Game window"'));
+    assert.ok(monitor.includes('(0,e.jsx)(w,{variant:"secondary",size:"sm",onClick:()=>MedalIPC.sendRecorderWSRequest("linuxSetRecorderOption",{key:"repickGameWindow"'));
+    assert.ok(!monitor.includes("setting-disabled"));
+    // without Medal's radio components, or the page as expected: Medal's own
+    assert.equal(r.recorderModesPage(code, () => new Set()), code);
+    assert.equal(r.recorderModesPage(code.replace("(ie,{})", "(zz,{})"), has), code.replace("(ie,{})", "(zz,{})"));
+    assert.equal(r.importAlias(imports, "renderer-constants-settings.js", "a"), "R");
+    assert.equal(r.importAlias(imports, "renderer-constants-settings.js", "t"), "_");
+    assert.equal(r.importAlias(imports, "renderer-nope.js", "t"), null);
+});
+
+test("the top bar asks \"Is this the game?\" with Medal's dialog, next to its capture source dialog", () => {
+    const code = 'x=()=>{const[a,b]=(0,h.useState)(!1),c=d(),e=f==="Auto";return(0,s.jsxs)("div",{children:[g,C&&(0,s.jsx)(ide,{defaultTab:C,recorderMode:t,onClose:M},C)]})}';
+    const out = r.windowQuestionDialog(code);
+    assert.ok(out.includes('(0,s.jsx)(__medalLinuxWindowAsk,{}),C&&(0,s.jsx)(ide,{defaultTab:C'));
+    assert.ok(out.includes('import("./chunks/renderer-ConfirmationDialog.js")'));
+    assert.ok(out.includes('"No, pick again"') && out.includes('"linuxGameWindowAnswer",{ok}'));
+    assert.equal(r.windowQuestionDialog("const a=1;"), "const a=1;");
 });
