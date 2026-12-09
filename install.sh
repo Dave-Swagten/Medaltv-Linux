@@ -287,6 +287,8 @@ cat > "$BIN/medaltv" <<EOF
 # (with the Python the AppImage brought, if it set Medal up)
 [ -x "$DATA/python/bin/python3" ] && export PATH="$DATA/python/bin:\$PATH"
 "$DATA/installer/install.sh" --update || echo "medaltv: update failed, starting the installed version" >&2
+# Medal restarts itself through this launcher (loader.js), so a restart updates too
+export MEDALTV_LAUNCHER="$BIN/medaltv"
 # shortcut: no Chromium sandbox, which needs a root-owned setuid chrome-sandbox; fine for a trusted app,
 # set it up by hand (chown root + chmod 4755 on $DATA/app/chrome-sandbox) to drop the flag
 exec "$DATA/app/medal" --no-sandbox "\$@"

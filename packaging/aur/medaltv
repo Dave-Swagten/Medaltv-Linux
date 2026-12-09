@@ -14,5 +14,7 @@ if ! command -v gpu-screen-recorder >/dev/null && ! { command -v flatpak >/dev/n
 fi
 /usr/share/medaltv-linux/install.sh --update || echo "medaltv: could not build or update Medal" >&2
 [ -x "$app" ] || { echo "medaltv: Medal isn't built; run /usr/share/medaltv-linux/install.sh to see why" >&2; exit 1; }
+# Medal restarts itself through this launcher (loader.js), so a restart updates too
+export MEDALTV_LAUNCHER=$(readlink -f "$0")
 # no Chromium sandbox, which needs a root-owned setuid chrome-sandbox in a folder of the user's
 exec "$app" --no-sandbox "$@"

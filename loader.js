@@ -87,14 +87,25 @@ if (process.platform === "linux") {
 // and with it gpu-screen-recorder's KMS capture (gsr-kms-server, which needs its file capability) records black.
 // So on Linux the restart is started from Node instead: a shell that waits for this Medal to exit, then starts the
 // new one with the same command, as app.relaunch() does when the app quits.
+// A restart of Medal itself goes through the launcher (medaltv, which sets MEDALTV_LAUNCHER), as starting it from the
+// menu does, so a new release of Medal, MedalMod or medaltv-linux is installed then too. The launcher's update waits
+// for no Medal to be running, so the shell also waits (a few seconds at most) for Medal's helper processes to exit.
 if (process.platform === "linux") {
     const { spawn } = require("child_process");
     let relaunching = false;
     app.relaunch = ({ args = process.argv.slice(1), execPath = process.execPath } = {}) => {
         if (relaunching) return;
         relaunching = true;
-        const wait = 'while kill -0 "$0" 2>/dev/null; do sleep 0.2; done; exec "$@"';
-        spawn("/bin/sh", ["-c", wait, String(process.pid), execPath, ...args], { detached: true, stdio: "ignore", cwd: process.cwd() }).unref();
+        const launcher = process.env.MEDALTV_LAUNCHER;
+        if (execPath === process.execPath && launcher && require("fs").existsSync(launcher)) {
+            execPath = launcher;
+            args = args.filter(a => a !== "--no-sandbox"); // the launcher adds it
+        }
+        const helpers = "^" + process.execPath.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&") + "( |$)";
+        const wait = 'pid=$1 helpers=$2; shift 2; while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done; ' +
+            'i=0; while [ $i -lt 50 ] && pgrep -f "$helpers" >/dev/null 2>&1; do sleep 0.2; i=$((i+1)); done; exec "$@"';
+        spawn("/bin/sh", ["-c", wait, "medal-relaunch", String(process.pid), helpers, execPath, ...args],
+            { detached: true, stdio: "ignore", cwd: process.cwd() }).unref();
     };
 }
 
