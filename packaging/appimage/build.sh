@@ -16,7 +16,8 @@ mkdir -p "$app/medaltv-linux" "$app/python" "$out"
 (cd "$repo" && cp install.sh medalpkg.py loader.js recorder.js portal.js "$app/medaltv-linux/")
 echo "$version" > "$app/medaltv-linux/VERSION"
 cp "$repo/packaging/appimage/AppRun" "$app/AppRun"
-cp "$repo/packaging/appimage/medaltv-linux.desktop" "$repo/packaging/appimage/medaltv-linux.svg" "$app/"
+# appimagetool makes .DirIcon from this PNG; the catalog refuses an SVG one
+cp "$repo/packaging/appimage/medaltv-linux.desktop" "$repo/packaging/appimage/medaltv-linux.png" "$app/"
 chmod +x "$app/AppRun" "$app/medaltv-linux/install.sh"
 
 # Python 3.14, from python-build-standalone's newest release, checked against its SHA256SUMS
