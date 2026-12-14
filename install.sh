@@ -169,7 +169,9 @@ if [ ! -s "$DATA/clip-sound.wav" ]; then
         || echo "Could not get Medal's clip sound; clips play Medal's \"Pop\" for now (run install.sh again to retry)" >&2
 fi
 
-read -r medal_ver medal_file medal_sha < <(curl -fsSL "$FEED/releases.production.json" | python3 "$here/medalpkg.py" newest)
+feed=$(curl -fsSL "$FEED/releases.production.json") \
+    || { echo "Can't reach Medal's servers (cdn.medal.tv). Check your internet connection and try again." >&2; exit 1; }
+read -r medal_ver medal_file medal_sha < <(python3 "$here/medalpkg.py" newest <<<"$feed")
 
 mm_tag=""
 if [ "$medalmod" = 1 ]; then

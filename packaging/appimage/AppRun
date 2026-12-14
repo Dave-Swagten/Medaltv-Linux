@@ -14,11 +14,13 @@ has() { command -v "$1" >/dev/null 2>&1; }
 info() {
     if has zenity; then zenity --info --title="$TITLE" --width=420 --text="$1" 2>/dev/null
     elif has kdialog; then kdialog --title "$TITLE" --msgbox "$1" 2>/dev/null
+    elif has xmessage; then xmessage -fn fixed -center -title "$TITLE" "$1" 2>/dev/null
     else has notify-send && notify-send -a "$TITLE" "$TITLE" "$1"; echo "$1"; fi
 }
 error() {
     if has zenity; then zenity --error --title="$TITLE" --width=420 --text="$1" 2>/dev/null
     elif has kdialog; then kdialog --title "$TITLE" --error "$1" 2>/dev/null
+    elif has xmessage; then xmessage -fn fixed -center -title "$TITLE" "$1" 2>/dev/null
     else has notify-send && notify-send -a "$TITLE" -u critical "$TITLE" "$1"; echo "$1" >&2; fi
 }
 ask() { # question yes-label: true for yes
