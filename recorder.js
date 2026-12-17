@@ -766,6 +766,13 @@ function searchResults(code) {
         .replace(row, "path:__medalLinuxSearchPath($1.path),$2__medalLinuxSearchParents($1.path,$3)");
 }
 
+/**
+ * Recorder Settings' sections that aren't on Linux Recording ("only the recording mode"), so not searchable either:
+ * game switching (one game is recorded), screenshots, Medal's game detection (ours is linux-games) and encoding
+ * (gpu-screen-recorder's own). By section: Encoding's frame rate mode row is also Advanced's, which stays.
+ */
+const SEARCH_HIDDEN = ["game-switching", "screenshots", "game-detection", "encoding"];
+
 /** Our own settings on Linux Recording, as entries of Medal's settings search: [section, anchor, label, description, keywords] */
 const SEARCH_ROWS = [
     ["Recorder Settings", "linux-recording-mode", "Only record the game", "Record the desktop, only the game, or nothing",
@@ -810,9 +817,10 @@ const MOVED_REDIRECT = `var __medalLinuxMoved=()=>{globalThis.dataRouter.promise
 
 /** Lets a settings page render as just its sections (`bare`), for the Recording page; opened as a page, it's Linux Recording */
 function barePage(code) {
-    const page = /([,;]\w+)=\(\)=>\(0,(\w+)\.jsxs\)\((\w+),\{children:\[(\(0,\2\.jsx\)\(\w+,\{icon:\(0,\2\.jsx\)\(\w+,\{shape:"[\w-]+",size:64)/;
+    // (the component may have a body first: {const t=...;return ...})
+    const page = /([,;]\w+)=\(\)=>(\{const [^;{}]+;return)?\(0,(\w+)\.jsxs\)\((\w+),\{children:\[(\(0,\3\.jsx\)\(\w+,\{icon:\(0,\3\.jsx\)\(\w+,\{shape:"[\w-]+",size:64)/;
     if (!page.test(code)) return code;
-    return MOVED_REDIRECT + code.replace(page, "$1=p=>!p?.bare?(0,$2.jsx)(__medalLinuxMoved,{}):(0,$2.jsxs)($2.Fragment,{children:[null&&$4");
+    return MOVED_REDIRECT + code.replace(page, "$1=p=>$2!p?.bare?(0,$3.jsx)(__medalLinuxMoved,{}):(0,$3.jsxs)($3.Fragment,{children:[null&&$5");
 }
 
 /** Capture Hotkeys as the Recording page: its title and description, then RECORDING_PAGES' sections */
@@ -880,7 +888,8 @@ const UI_PATCHES = {
     ],
     "chunks/renderer-RecorderSettings.js": [
         ["sections only on the Recording page", barePage],
-        ["only the recording mode", /(\(0,(\w+)\.jsx\)\(\w+,\{\}\)),\(0,\2\.jsx\)\(\w+,\{\}\),\(0,\2\.jsx\)\(\w+,\{\}\),\(0,\2\.jsx\)\(\w+,\{\}\)\]\}\);export\{/, "$1]});export{"],
+        // the first section (Recording Mode), without those after it: game switching, screenshots, game detection, encoding
+        ["only the recording mode", /(\(0,(\w+)\.jsx\)\([\w$]+,\{\}\))(?:,\(0,\2\.jsx\)\([\w$]+,\{\}\))+\]\}\);export\{/, "$1]});export{"],
         ["Recording Mode: desktop, only the game, or off", recorderModesPage],
         ["the monitor to record", recorderMonitorPage],
         ["game detection", recorderGamesPage],
@@ -919,7 +928,11 @@ const UI_PATCHES = {
         ["only clip hotkeys", /(=\(\)=>\{const\{value:(\w+)\}=\w+\(\w+\.Hotkeys\);return Array\.isArray\(\2\)\?)\2(:\w+\})/,
             '$1$2.filter(h=>String(h?.action).startsWith("clip"))$3'],
     ],
-    "chunks/renderer-build.js": [["search results on Linux Recording", searchResults]],
+    "chunks/renderer-build.js": [["search results on Linux Recording", searchResults],
+        // as Medal hides its developer settings from search: a condition that's never met (a row's section is the
+        // last of its parent labels)
+        ["no hidden sections in search", /(,\w+\(\w+,([\w$]+)\.label\)\][^{}]*?visibleWhen:)([\w$]+)\.visibleWhen\}/,
+            `$1${JSON.stringify(SEARCH_HIDDEN)}.includes($2.anchorId)?{settingKey:"DevelopmentMode",matches:()=>!1}:$3.visibleWhen}`]],
     "chunks/renderer-CaptureHotkeys.js": [
         ["the Recording page", recordingPage],
         ["only Clip in Add Hotkey", /(,\w+=\w+\?(\w+)\.filter\(\w+=>!\w+\.has\(\w+\)\):\2)(,\w+=\w+=>\{const \w+=\w+===(\w+)\.CLIP\?)/,
@@ -1003,7 +1016,7 @@ function audioPage(code) {
  */
 function statusMenu(code) {
     // Medal's names: the menu, its capture source and microphone rows, and the row, icon, label and select components
-    const menu = code.match(/,\w+=\(\{category:\w+,onClose:\w+,onOpenCaptureSource:\w+\}\)=>\(0,(\w+)\.jsxs\)\(\w+,\{children:\[[^\]]*?\(0,\1\.jsx\)\((\w+),\{category:\w+,onOpenCaptureSource:\w+\}\),[^\]]*?\(0,\1\.jsx\)\((\w+),\{\}\),\(0,\1\.jsx\)\(\w+,\{onClose:\w+\}\),\(0,\1\.jsx\)\(\w+,\{onClose:\w+\}\)\]\}\)/);
+    const menu = code.match(/,[\w$]+=\(\{category:[\w$]+,onClose:[\w$]+,onOpenCaptureSource:[\w$]+\}\)=>\(0,([\w$]+)\.jsxs\)\([\w$]+,\{children:\[[^\]]*?\(0,\1\.jsx\)\(([\w$]+),\{category:[\w$]+,onOpenCaptureSource:[\w$]+\}\),[^\]]*?\(0,\1\.jsx\)\(([\w$]+),\{\}\),\(0,\1\.jsx\)\([\w$]+,\{onClose:[\w$]+\}\),\(0,\1\.jsx\)\([\w$]+,\{onClose:[\w$]+\}\)\]\}\)/);
     const mic = code.match(/,(\w+)=\(\)=>\{const\{value:\w+,set:\w+,loading:\w+\}=\w+\(\w+\.MicEnabled\)/);
     const row = code.match(/\(0,(\w+)\.jsx\)\((\w+),\{label:\(0,\1\.jsxs\)\("div",\{className:"flex items-center gap-1 overflow-hidden",children:\[\(0,\1\.jsx\)\((\w+),\{shape:"microphone-filled",size:20,className:"text-foreground-0"\}\),\(0,\1\.jsx\)\((\w+),\{className:"whitespace-normal"/);
     const select = code.match(/handler:\w+&&\(0,(\w+)\.jsxs\)\((\w+),\{className:\w+\?"w-44":"w-32",children:\[\(0,\1\.jsxs\)\((\w+),\{value:\w+\?\w+:\w+,onValueChange:\w+,children:\[\(0,\1\.jsx\)\((\w+),\{id:\w+,"aria-label":.{0,200}?,className:"h-8 w-full",children:\(0,\1\.jsx\)\((\w+),\{className:"text-xs"/);
@@ -1057,12 +1070,13 @@ function statusMenu(code) {
         + `(0,${J}.jsxs)("span",{className:"flex flex-col",children:[${x('"span"', '{className:"text-sm font-medium text-foreground-0",children:"Add a running program"}')},`
         + `${x('"span"', `{className:"text-xs text-foreground-300",children:"Playing a game Medal doesn't find? Pick its program."}`)}]}),`
         + `${x(Icon, '{shape:"chevron-right",size:18,className:"ml-auto text-foreground-300"}')}]});`;
-    const [, onClose, onOpen] = whole.match(/\{category:\w+,onClose:(\w+),onOpenCaptureSource:(\w+)\}/);
+    const [, onClose, onOpen] = whole.match(/\{category:[\w$]+,onClose:([\w$]+),onOpenCaptureSource:([\w$]+)\}/);
+    const re = name => name.replace(/\$/g, "\\$");
     const newMenu = whole
-        .replace(new RegExp(`\\(0,${J}\\.jsx\\)\\(${Source},\\{category:\\w+,onOpenCaptureSource:\\w+\\}\\)`),
+        .replace(new RegExp(`\\(0,${re(J)}\\.jsx\\)\\(${re(Source)},\\{category:[\\w$]+,onOpenCaptureSource:[\\w$]+\\}\\)`),
             desktop ? `${x("__medalLinuxCapture", "{}")},${x("__medalLinuxMode", `{onClose:${onClose}}`)}` : x("__medalLinuxMonitor", "{}"))
         .replace(`(0,${J}.jsx)(${Mic},{})`, x("__medalLinuxMic", "{}"))
-        .replace(new RegExp(`(\\(0,${J}\\.jsx\\)\\(\\w+,\\{onOpenCaptureSource:${onOpen})\\}\\)`), `$1,onClose:${onClose}})`);
+        .replace(new RegExp(`(\\(0,${re(J)}\\.jsx\\)\\([\\w$]+,\\{onOpenCaptureSource:${re(onOpen)})\\}\\)`), `$1,onClose:${onClose}})`);
     // as Medal does for café guests: the box only says it's waiting, and there's no Add Game card
     return components + desktop + addProgram + code.replace(whole, newMenu)
         .replace(waiting, `$1,onClose:__medalLinuxClose$2!0$4(0,${J}.jsxs)("div",{className:"flex flex-col gap-2",children:[$5,${x("__medalLinuxAddProgram", "{onClose:__medalLinuxClose}")}]})`);
@@ -1124,6 +1138,21 @@ function kdeRestoreWindows(bytes) {
     return out;
 }
 
+/**
+ * Whether a window titled `title` passes for the one KDE saved as `saved`: KDE restores a window within fewer edits
+ * than half the saved title's length (xdg-desktop-portal-kde's tryMatchWindows)
+ */
+function similarTitle(title, saved) {
+    let row = [...Array(saved.length + 1).keys()];
+    for (let i = 1; i <= title.length; i++) {
+        const next = [i];
+        for (let j = 1; j <= saved.length; j++)
+            next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (title[i - 1] === saved[j - 1] ? 0 : 1));
+        row = next;
+    }
+    return row[saved.length] === 0 || row[saved.length] < saved.length / 2;
+}
+
 /** The names a chunk of Medal's exports, read from its app; none when it can't be read */
 function medalChunkExports(file) {
     try {
@@ -1152,7 +1181,7 @@ function importAlias(code, file, name) {
  * when Medal has them (`exportsOf`); otherwise the page stays Medal's.
  */
 function recorderModesPage(code, exportsOf = medalChunkExports) {
-    const end = /\(0,(\w+)\.jsx\)\((\w+),\{\}\)\]\}\);export\{/;
+    const end = /\(0,(\w+)\.jsx\)\(([\w$]+),\{\}\)\]\}\);export\{/;
     const react = code.match(/\(0,(\w+)\.useMemo\)/);
     // Medal's settings row, as its own switch rows on this page use it
     const row = code.match(/\(0,\w+\.jsx\)\((\w+),\{id:\w+\.anchorId,title:\(0,\w+\.jsx\)\((\w+),\{children:\(0,\w+\.jsx\)\(\w+,\{\.\.\.\w+\.label\}\)\}\),description:\(0,\w+\.jsx\)\((\w+),\{children:\(0,\w+\.jsx\)\(\w+,\{\.\.\.\w+\.description\}\)\}\),handler:\(0,\w+\.jsx\)\((\w+),\{className:"flex items-center gap-3",children:/);
@@ -1195,7 +1224,7 @@ function recorderModesPage(code, exportsOf = medalChunkExports) {
  * records, and Medal's buttons to pick it again or forget every game's.
  */
 function recorderMonitorPage(code) {
-    const end = /\(0,(\w+)\.jsx\)\((\w+),\{\}\)\]\}\);export\{/;
+    const end = /\(0,(\w+)\.jsx\)\(([\w$]+),\{\}\)\]\}\);export\{/;
     const section = code.match(/\(0,\w+\.jsx\)\((\w+),\{header:\(0,\w+\.jsx\)\("div",\{id:\w+\.anchorId,children:\(0,\w+\.jsx\)\((\w+),\{children:/);
     const react = code.match(/\(0,(\w+)\.useMemo\)/);
     const J = code.match(end)?.[1];
@@ -1241,7 +1270,7 @@ function recorderMonitorPage(code) {
  * and Medal's own game matching finds it. A program with no match isn't added; its clips stay under Screen Recording.
  */
 function recorderGamesPage(code) {
-    const end = /(\(0,(\w+)\.jsx\)\(\w+,\{\}\))\]\}\);export\{/;
+    const end = /(\(0,(\w+)\.jsx\)\([\w$]+,\{\}\))\]\}\);export\{/;
     const section = code.match(/\(0,\w+\.jsx\)\((\w+),\{header:\(0,\w+\.jsx\)\("div",\{id:\w+\.anchorId,children:\(0,\w+\.jsx\)\((\w+),\{children:/);
     const react = code.match(/\(0,(\w+)\.useMemo\)/);
     const icon = code.match(/\(0,\w+\.jsx\)\((\w+),\{shape:"[\w-]+",size:\d+,className:/);
@@ -1330,7 +1359,7 @@ const CLIP_SIZES = `var __medalLinuxClipSizes=(()=>{const hotkeys=${hotkeys},cli
  */
 function qualityPage(code) {
     // names in the minified page: React, the JSX runtime, Medal's select with its label and option components
-    const react = code.match(/var (\w+)=\w+\(\w+\(\)\),(\w+)=\w+\(\),\w+=\["H264"\]/);
+    const react = code.match(/var (\w+)=\w+\(\w+\(\)\),(\w+)=\w+\(\)[,;]/);
     const select = code.match(/\(0,\w+\.jsx\)\((\w+),\{label:\(0,\w+\.jsx\)\((\w+),\{children:\(0,\w+\.jsx\)\(\w+,\{id:"codec"/);
     const option = code.match(/\.map\(\(\w+,\w+\)=>\(0,\w+\.jsx\)\((\w+),\{value:\w+,children:\w+\},`codec-setting-option/);
     const row = /children:\[\(0,(\w+)\.jsx\)\((\w+),\{\}\),\(0,\1\.jsx\)\(\w+,\{\}\),\(0,\1\.jsx\)\((\w+),\{\}\)\]\}\)\]\}\)/;
@@ -1413,6 +1442,9 @@ function install() {
     const gameOnly = () => wayland && !recordDesktop();
     const gameWindowsDir = path.join(path.dirname(optionsFile), "game-windows");
     let windowDeclined = null; // the game session whose window wasn't picked: the monitor for the rest of it
+    // KDE only restores a saved window that is open when the recorder starts, else it asks again; a game is detected
+    // before its window opens, so the recorder waits for it: the session it's open in, and the one being waited on
+    let windowOpenIn = null, windowWaiting = null;
 
     const onPath = cmd => (process.env.PATH || "").split(":").some(d => {
         try { fs.accessSync(path.join(d, cmd), fs.constants.X_OK); return true; } catch { return false; }
@@ -1472,6 +1504,10 @@ function install() {
         if (windowGame) {
             fs.mkdirSync(gameWindowsDir, { recursive: true });
             gameWindow = gameWindowToken(windowGame);
+            if (windowOpenIn !== windowGame.sessionId && fs.existsSync(gameWindow)) {
+                if (windowWaiting !== windowGame.sessionId) waitForWindow(windowGame, gameWindow);
+                return stopGsr();
+            }
         }
         const args = [...how.pre, ...gsrArgs(medal, options, { outputDir, ipcSocket: socket, monitors: screens, audio: devices, gameWindow })];
         if (gsr && gsrRunning === args.join("\0")) return;
@@ -1491,7 +1527,11 @@ function install() {
         const startedAt = Date.now();
         gsr = child;
         if (windowGame) watchGameWindow(child, windowGame, gameWindow, startedAt);
-        const out = d => String(d).trim().split("\n").forEach(l => l && log("gsr:", l));
+        const out = d => String(d).trim().split("\n").forEach(l => {
+            if (!l) return;
+            log("gsr:", l);
+            if (windowGame && /previous state: "streaming", new state: "paused"/.test(l)) windowPaused(child, windowGame);
+        });
         child.stdout.on("data", out);
         child.stderr.on("data", out);
         child.on("error", e => warn(`could not start ${how.cmd}: ${e.message}`));
@@ -1576,6 +1616,47 @@ function install() {
                 "org.freedesktop.impl.portal.PermissionStore", "Lookup", "ss", ["screencast", token]);
             const [desktop, , blob] = Array.isArray(data) ? data : [];
             return desktop === "KDE" ? kdeRestoreWindows(blob)[0] ?? null : null;
+        } finally { bus.close(); }
+    }
+    /**
+     * Starts the recorder once the window KDE saved for the game is open, so KDE restores it without asking. Not on
+     * KDE, or still not open after 3 minutes (the title changed?), it starts anyway: KDE asks, and saves the new one.
+     */
+    async function waitForWindow(g, token) {
+        windowWaiting = g.sessionId;
+        const saved = await savedWindow(fs.readFileSync(token, "utf8").trim()).catch(() => null);
+        const until = Date.now() + 180000;
+        if (saved) log(`waiting for ${g.categoryName}'s window "${saved.title}"`);
+        while (game?.sessionId === g.sessionId && gameOnly()) {
+            if (!saved || Date.now() > until || await windowOpen(saved.title).catch(() => true)) {
+                if (saved && Date.now() > until) warn(`"${saved.title}" didn't open; asking for ${g.categoryName}'s window`);
+                windowOpenIn = g.sessionId;
+                break;
+            }
+            await new Promise(resolve => setTimeout(resolve, 2000));
+        }
+        windowWaiting = null;
+        if (windowOpenIn === g.sessionId) startGsr();
+    }
+    /**
+     * The game's window stopped sending pictures. If it closed (the game quitting), gpu-screen-recorder asks the portal
+     * for it again in a few seconds, and KDE, finding no window, shows its picker and forgets the saved one. So the
+     * recorder stops first, and waits for the window to open again (or the game to end).
+     */
+    async function windowPaused(child, g) {
+        const title = pickedWindow?.sessionId === g.sessionId ? pickedWindow.title : null;
+        if (!title || await windowOpen(title).catch(() => true) || gsr !== child) return;
+        log(`${g.categoryName}'s window closed; waiting for it to open again`);
+        windowOpenIn = null;
+        stopGsr();
+        startGsr();
+    }
+    /** Whether KWin has a window titled like `title` (its window search, given nothing to search for, lists them all) */
+    async function windowOpen(title) {
+        const bus = await portal.sessionBus();
+        try {
+            const [windows] = await bus.call("org.kde.KWin", "/WindowsRunner", "org.kde.krunner1", "Match", "s", [""]);
+            return windows.some(w => similarTitle(w[1], title));
         } finally { bus.close(); }
     }
     /** Forgets the running game's window and asks for it again */
@@ -2406,7 +2487,7 @@ function install() {
 }
 
 module.exports = {
-    HOOK, PATCHES, kdeRestoreWindows, recorderModesPage, importAlias, windowQuestionDialog, hideIds, barePage, recordingPage, RECORDING_PAGES, searchResults, searchList, searchEntries, SEARCH_ROWS, recorderGamesPage, programName, flatpakApp, programWords, programGames, pickablePrograms, robloxPlace, robloxPlayerLog, macApp, KNOWN_GAMES, winePath, gameFolderNames, sameGame, wineGames, libraryTitles, libraryInstalls, bottlesPrograms, WINE_HELPERS, monitorField, MOVED_REDIRECT, QUALITY_PRESETS, clipSizes, editorBitrates, recorderMonitorPage, DESKTOP_OFF_NOTE, statusMenu, otherRecorders, otherRecordersText, exposeGameLookup, robloxSubgame, vdfValues, steamAppId, UI_PATCHES, GSR_FIELDS, patchRecorder, qualityPage, applySettings, hotkeys, clipLength, accelerator,
+    HOOK, PATCHES, kdeRestoreWindows, similarTitle, recorderModesPage, importAlias, windowQuestionDialog, hideIds, barePage, recordingPage, RECORDING_PAGES, searchResults, searchList, searchEntries, SEARCH_ROWS, recorderGamesPage, programName, flatpakApp, programWords, programGames, pickablePrograms, robloxPlace, robloxPlayerLog, macApp, KNOWN_GAMES, winePath, gameFolderNames, sameGame, wineGames, libraryTitles, libraryInstalls, bottlesPrograms, WINE_HELPERS, monitorField, MOVED_REDIRECT, QUALITY_PRESETS, clipSizes, editorBitrates, recorderMonitorPage, DESKTOP_OFF_NOTE, statusMenu, otherRecorders, otherRecordersText, exposeGameLookup, robloxSubgame, vdfValues, steamAppId, UI_PATCHES, GSR_FIELDS, patchRecorder, qualityPage, applySettings, hotkeys, clipLength, accelerator,
     keyName, heldModifiers, gsrOptions, gsrArgs, audioDevices, audioOptions, audioTracks, titleTracksArgs, rebuildHeaderArgs, rebuiltAvcc, headerMismatch, mp4Avcc, avccSets, packetSets, TRACK_TITLES, audioPage, monitors, activeDisplays, captureTarget, medalResolution, medalDefaults,
     medalCodecs, install,
 };

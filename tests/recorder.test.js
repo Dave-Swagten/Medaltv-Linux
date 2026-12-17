@@ -64,13 +64,13 @@ test("the patches match Medal's code", { skip: !asar || !existsSync(asar) }, () 
     const rs = r.UI_PATCHES["chunks/renderer-RecorderSettings.js"];
     const recorderPage = rs.reduce((code, [, find, replace]) => typeof find === "function" ? find(code) : code.replace(find, replace), read("chunks/renderer-RecorderSettings.js"));
     assert.match(recorderPage, /children:\(0,\w+\.jsx\)\(__medalLinuxModes,\{\}\)\}\)/);
-    assert.match(recorderPage, /\(0,\w+\.jsx\)\(\w+,\{\}\),\(0,\w+\.jsx\)\(__medalLinuxMonitorSection,\{\}\),\(0,\w+\.jsx\)\(__medalLinuxGamesSection,\{\}\)\]\}\);export\{/);
+    assert.match(recorderPage, /\(0,\w+\.jsx\)\([\w$]+,\{\}\),\(0,\w+\.jsx\)\(__medalLinuxMonitorSection,\{\}\),\(0,\w+\.jsx\)\(__medalLinuxGamesSection,\{\}\)\]\}\);export\{/);
     assert.ok(r.audioPage(read("chunks/renderer-Audio.js")).includes("(__medalLinuxAudio,{})"));
     // the Recording page: every patch of each file, in order, still leaves the parts it needs
     const all = file => r.UI_PATCHES[file].reduce((code, [, find, replace]) => typeof find === "function" ? find(code) : code.replace(find, replace), read(file));
     const hotkeys = all("chunks/renderer-CaptureHotkeys.js");
     assert.ok(hotkeys.includes('title:"Linux Recording"') && hotkeys.includes("(__medalLinuxPages,{})]});export{"));
-    for (const page of r.RECORDING_PAGES) assert.match(all(`chunks/renderer-${page}.js`), /=p=>!p\?\.bare\?\(0,\w+\.jsx\)\(__medalLinuxMoved,\{\}\):\(0,\w+\.jsxs\)\(\w+\.Fragment,\{children:\[null&&/, page);
+    for (const page of r.RECORDING_PAGES) assert.match(all(`chunks/renderer-${page}.js`), /=p=>(?:\{const [^;{}]+;return)?!p\?\.bare\?\(0,\w+\.jsx\)\(__medalLinuxMoved,\{\}\):\(0,\w+\.jsxs\)\(\w+\.Fragment,\{children:\[null&&/, page);
     assert.match(all("chunks/renderer-SettingsLayout.js"), /\{to:"\/settings\/capture-hotkeys",children:"Linux Recording"\}/);
     const menu = r.statusMenu(read("renderer.min.js"));
     for (const part of ["(__medalLinuxCapture,{}),(0,s.jsx)(__medalLinuxMode,{onClose:", "(__medalLinuxMic,{})"]) assert.ok(menu.includes(part), part);
@@ -218,6 +218,13 @@ test("the window KDE saved for a restore token", () => {
     const blob = Buffer.from("000000040000000e006f0075007400700075007400730000000900000000000000000c0072006500670069006f006e00000013000000000000000000ffffffffffffffff00000016007600690072007400750061006c00530069007a0065000000150000000780000004380000000e00770069006e0064006f00770073000100000000000019514c6973743c57696e646f77526573746f7265496e666f3e00000000010000001400730068002e007000700079002e006f0073007500000008006f007300750021", "hex");
     assert.deepEqual(r.kdeRestoreWindows([...blob]), [{ appId: "sh.ppy.osu", title: "osu!" }]);
     assert.deepEqual(r.kdeRestoreWindows([]), []);
+});
+
+test("a window passes for the one KDE saved when its title is close", () => {
+    assert.ok(r.similarTitle("osu!", "osu!"));
+    assert.ok(r.similarTitle("Elden Ring v1.2", "Elden Ring v1.3"));
+    assert.ok(!r.similarTitle("Steam", "Elden Ring"));
+    assert.ok(!r.similarTitle("Elden Ring Launcher", "Elden Ring"));
 });
 
 test("audio: devices, choices and tracks", () => {

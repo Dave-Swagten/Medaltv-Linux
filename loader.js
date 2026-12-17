@@ -33,7 +33,7 @@ const fixes = {
     "renderer.min.js": [
         // Windows OS Settings: Game Mode, running as administrator and GPU scheduling are Windows-only
         ["no Windows-only settings", code => `document.head.append(Object.assign(document.createElement("style"),{textContent:"#windows-advanced-settings{display:none!important}"}));${code}`],
-        ["window buttons", /(\w+)=MedalEnv\.platform==="win32",/, "$1=!0,"],
+        ["window buttons", /([\w$]+)=MedalEnv\.platform==="win32"(?=[,;])/, "$1=!0"],
         // macOS maximises by going kiosk; use Windows' maximise/restore instead
         ["maximise", /if\(MedalEnv\.platform==="win32"\)(\{if\(\w+\)\{await this\.onRestoreDown\(\))/, "if(!0)$1"],
     ],

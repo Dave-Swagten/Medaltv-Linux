@@ -76,12 +76,17 @@ newer_release() {
     [ -n "$base" ] || return 0
     [ "${1#v}" != "${base#v}" ] && [ "$(printf '%s\n%s\n' "${base#v}" "${1#v}" | sort -V | tail -1)" = "${1#v}" ]
 }
+# The tag of a GitHub repo's newest release, from github.com's redirect to it: GitHub's API allows 60 lookups an hour
+# without an account, which Medal starting now and then (each start looks) used up
+latest_tag() {
+    curl -fsSIL --max-time 15 -o /dev/null -w '%{url_effective}' "https://github.com/$1/releases/latest" 2>/dev/null \
+        | sed -nE 's#.*/releases/tag/([^/?]+)$#\1#p'
+}
 # The launcher's copy follows this repo's releases: when there's a newer one, it replaces itself with it and starts
 # again (which then rebuilds Medal, as the Linux parts changed). A copy run from a clone is left to git.
 self_update() {
     local latest tgz src new
-    latest=$(curl -fsSL --max-time 15 "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null \
-        | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])' 2>/dev/null) || return 0
+    latest=$(latest_tag "$REPO") || return 0
     [[ $latest =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 0
     newer_release "$latest" "$(version_of "$here")" || return 0
     echo "Updating medaltv-linux to $latest"
@@ -175,8 +180,9 @@ read -r medal_ver medal_file medal_sha < <(python3 "$here/medalpkg.py" newest <<
 
 mm_tag=""
 if [ "$medalmod" = 1 ]; then
-    mm_tag=$(curl -fsSL "https://api.github.com/repos/$MEDALMOD_REPO/releases/latest" 2>/dev/null \
-        | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])' 2>/dev/null || true)
+    mm_tag=$(latest_tag "$MEDALMOD_REPO" || true)
+    # GitHub out of reach: the MedalMod installed already, rather than a Medal rebuilt (for a Medal update) without it
+    [ -n "$mm_tag" ] || mm_tag=$(sed -nE 's/.* medalmod=([^ ]+).*/\1/p' "$DATA/installed" 2>/dev/null | grep -vx none || true)
     [ -n "$mm_tag" ] || echo "Could not reach MedalMod's releases; continuing without MedalMod" >&2
 fi
 
