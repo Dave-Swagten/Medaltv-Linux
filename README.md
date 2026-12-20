@@ -317,6 +317,9 @@ python3 -m unittest discover -s tests
 node --test tests/   # MEDAL_ASAR=<folder with _app.asar extracted> also checks recorder.js's patches against Medal
 ```
 
+A daily GitHub Actions job (`medal-update.yml`) runs that check on each new Medal release and opens an issue
+naming the patches it breaks.
+
 </details>
 
 ## 💬 Community
