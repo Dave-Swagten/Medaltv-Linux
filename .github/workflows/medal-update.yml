@@ -87,8 +87,10 @@ jobs:
           status=$?
           cat "$RUNNER_TEMP/test.log"
           node .github/scripts/medal-patches.js > "$RUNNER_TEMP/broken.md"
-          [ -s "$RUNNER_TEMP/broken.md" ] || echo "Every patch still finds its place, but the test's checks on the patched code failed (output below)." > "$RUNNER_TEMP/broken.md"
-          echo "Broken patches:"; cat "$RUNNER_TEMP/broken.md"
+          if [ "$status" != 0 ] && [ ! -s "$RUNNER_TEMP/broken.md" ]; then
+            echo "Every patch still finds its place, but the test's checks on the patched code failed (output below)." > "$RUNNER_TEMP/broken.md"
+          fi
+          [ ! -s "$RUNNER_TEMP/broken.md" ] || { echo "Broken patches:"; cat "$RUNNER_TEMP/broken.md"; }
           echo "ok=$([ "$status" = 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
       - name: Open or update the issue
