@@ -1,0 +1,143 @@
+# Checks every day whether a new Medal release still takes recorder.js's patches, before users update to it.
+# It reads Medal's update feed as install.sh does, and only when Medal (or recorder.js) changed since the last check,
+# downloads and checks the package, unpacks Medal's code and runs the patch tests on it (MEDAL_ASAR). When patches
+# no longer match, it opens an issue naming the Medal version and the broken patches; when they match again (a fix,
+# or a newer Medal), it closes that issue.
+# On a pull request that changes recorder.js it runs the same check against Medal's newest release, without issues.
+# Run it by hand (Actions › Medal update check › Run workflow) to check again now.
+name: Medal update check
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - recorder.js
+      - tests/recorder.test.js
+      - medalpkg.py
+      - .github/workflows/medal-update.yml
+      - .github/scripts/medal-patches.js
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: medal-update-${{ github.ref }}
+
+env:
+  FEED: https://cdn.medal.tv/production/electron
+  LABEL: medal-update
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      # (Python 3.14's zipfile reads Medal's Zstandard zips itself)
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Medal's newest release
+        id: medal
+        run: |
+          read -r ver file sha < <(curl -fsSL --retry 3 "$FEED/releases.production.json" | python3 medalpkg.py newest)
+          echo "Medal $ver ($file)"
+          { echo "version=$ver"; echo "file=$file"; echo "sha=$sha"; } >> "$GITHUB_OUTPUT"
+
+      # a cache entry per Medal version and recorder.js: present when that pair was checked already
+      - name: Checked already?
+        id: seen
+        if: github.event_name == 'schedule'
+        uses: actions/cache/restore@v4
+        with:
+          path: .medal-checked
+          key: medal-checked-${{ steps.medal.outputs.version }}-${{ hashFiles('recorder.js', 'tests/recorder.test.js') }}
+          lookup-only: true
+
+      - name: Download and unpack Medal
+        if: steps.seen.outputs.cache-hit != 'true'
+        env:
+          FILE: ${{ steps.medal.outputs.file }}
+          SHA: ${{ steps.medal.outputs.sha }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/medal"
+          cd "$RUNNER_TEMP/medal"
+          curl -fL --retry 3 -sS -o "$FILE" "$FEED/$FILE"
+          echo "$SHA  $FILE" | sha256sum -c -
+          python3 "$GITHUB_WORKSPACE/medalpkg.py" resources "$FILE" res
+          npx --yes @electron/asar extract res/app.asar asar
+          rm -rf "$FILE" res
+          test -f asar/main.min.js
+          echo "MEDAL_ASAR=$RUNNER_TEMP/medal/asar" >> "$GITHUB_ENV"
+
+      - name: Check the patches
+        id: test
+        if: steps.seen.outputs.cache-hit != 'true'
+        run: |
+          set +e
+          node --test --test-reporter=spec --test-name-pattern="the patches match Medal's code" tests/recorder.test.js > "$RUNNER_TEMP/test.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/test.log"
+          node .github/scripts/medal-patches.js > "$RUNNER_TEMP/broken.md"
+          [ -s "$RUNNER_TEMP/broken.md" ] || echo "Every patch still finds its place, but the test's checks on the patched code failed (output below)." > "$RUNNER_TEMP/broken.md"
+          echo "Broken patches:"; cat "$RUNNER_TEMP/broken.md"
+          echo "ok=$([ "$status" = 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+      - name: Open or update the issue
+        if: github.event_name != 'pull_request' && steps.test.outputs.ok == 'false'
+        env:
+          VER: ${{ steps.medal.outputs.version }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh label create "$LABEL" --color D93F0B --description "A Medal release that breaks recorder.js's patches" 2>/dev/null || true
+          {
+            echo "Medal **$VER** changed code that recorder.js patches. What no longer matches:"
+            echo
+            cat "$RUNNER_TEMP/broken.md"
+            echo
+            echo "<details><summary>Test output</summary>"
+            echo
+            echo '```'
+            tail -c 50000 "$RUNNER_TEMP/test.log"
+            echo '```'
+            echo "</details>"
+            echo
+            echo "Found by [this run]($RUN). To check locally: \`MEDAL_ASAR=<Medal's _app.asar extracted> node --test tests/\`."
+          } > "$RUNNER_TEMP/issue.md"
+          title="Medal $VER breaks recorder.js patches"
+          existing=$(gh issue list --label "$LABEL" --state open --json number,title --jq ".[] | select(.title == \"$title\") | .number" | head -1)
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body-file "$RUNNER_TEMP/issue.md"
+          else
+            gh issue create --title "$title" --label "$LABEL" --body-file "$RUNNER_TEMP/issue.md"
+          fi
+
+      - name: Close fixed issues
+        if: github.event_name != 'pull_request' && steps.test.outputs.ok == 'true'
+        env:
+          VER: ${{ steps.medal.outputs.version }}
+        run: |
+          for n in $(gh issue list --label "$LABEL" --state open --json number --jq '.[].number'); do
+            gh issue close "$n" --comment "Every patch matches Medal $VER again (commit $GITHUB_SHA)."
+          done
+
+      - name: Remember this check
+        if: github.event_name == 'schedule' && steps.seen.outputs.cache-hit != 'true'
+        run: echo "${{ steps.medal.outputs.version }}" > .medal-checked
+      - if: github.event_name == 'schedule' && steps.seen.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .medal-checked
+          key: medal-checked-${{ steps.medal.outputs.version }}-${{ hashFiles('recorder.js', 'tests/recorder.test.js') }}
+
+      - name: Fail when patches are broken
+        if: steps.test.outputs.ok == 'false'
+        run: exit 1
