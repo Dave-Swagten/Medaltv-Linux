@@ -45,8 +45,8 @@ test("the patches match Medal's code", { skip: !asar || !existsSync(asar) }, () 
             try { execFileSync(process.execPath, ["--check", tmp]); } finally { require("node:fs").rmSync(tmp); }
         }
     }
-    const modes = r.UI_PATCHES["chunks/renderer-RecorderModes.js"][0];
-    assert.ok(read("chunks/renderer-RecorderModes.js").replace(modes[1], modes[2]).includes("!1&&(0,"));
+    const modes = r.UI_PATCHES["chunks/renderer-help-tooltip.js"][0];
+    assert.ok(read("chunks/renderer-help-tooltip.js").replace(modes[1], modes[2]).includes("!1&&(0,"));
     const quality = r.qualityPage(read("chunks/renderer-Quality.js"));
     assert.ok(quality.includes("(__medalLinuxGsr,{})"));
     // gpu-screen-recorder's presets instead of Medal's, with Medal's resolution, FPS and bitrate fields
@@ -65,6 +65,10 @@ test("the patches match Medal's code", { skip: !asar || !existsSync(asar) }, () 
     const recorderPage = rs.reduce((code, [, find, replace]) => typeof find === "function" ? find(code) : code.replace(find, replace), read("chunks/renderer-RecorderSettings.js"));
     assert.match(recorderPage, /children:\(0,\w+\.jsx\)\(__medalLinuxModes,\{\}\)\}\)/);
     assert.match(recorderPage, /\(0,\w+\.jsx\)\([\w$]+,\{\}\),\(0,\w+\.jsx\)\(__medalLinuxMonitorSection,\{\}\),\(0,\w+\.jsx\)\(__medalLinuxGamesSection,\{\}\)\]\}\);export\{/);
+    // Medal's own button in the Game window card, and its radio group from where Medal has it
+    assert.match(recorderPage, /p&&\(0,\w+\.jsx\)\([\w$]+,\{variant:"secondary",size:"sm",onClick:\(\)=>MedalIPC\.sendRecorderWSRequest\("linuxSetRecorderOption",\{key:"repickGameWindow"/);
+    const group = recorderPage.match(/import\{([\w$]+) as __mlFieldset\}from"\.\.\/renderer\.min\.js";/)?.[1];
+    assert.ok(group && r.exportNames(read("renderer.min.js")).has(group), "Medal's radio group");
     assert.ok(r.audioPage(read("chunks/renderer-Audio.js")).includes("(__medalLinuxAudio,{})"));
     // the Recording page: every patch of each file, in order, still leaves the parts it needs
     const all = file => r.UI_PATCHES[file].reduce((code, [, find, replace]) => typeof find === "function" ? find(code) : code.replace(find, replace), read(file));
@@ -73,19 +77,22 @@ test("the patches match Medal's code", { skip: !asar || !existsSync(asar) }, () 
     for (const page of r.RECORDING_PAGES) assert.match(all(`chunks/renderer-${page}.js`), /=p=>(?:\{const [^;{}]+;return)?!p\?\.bare\?\(0,\w+\.jsx\)\(__medalLinuxMoved,\{\}\):\(0,\w+\.jsxs\)\(\w+\.Fragment,\{children:\[null&&/, page);
     assert.match(all("chunks/renderer-SettingsLayout.js"), /\{to:"\/settings\/capture-hotkeys",children:"Linux Recording"\}/);
     const menu = r.statusMenu(read("renderer.min.js"));
-    for (const part of ["(__medalLinuxCapture,{}),(0,s.jsx)(__medalLinuxMode,{onClose:", "(__medalLinuxMic,{})"]) assert.ok(menu.includes(part), part);
+    for (const part of [/\(__medalLinuxCapture,\{\}\),\(0,\w+\.jsx\)\(__medalLinuxMode,\{onClose:/, /\(__medalLinuxMic,\{\}\)/]) assert.match(menu, part);
     assert.match(menu, /var __medalLinuxMode=.*"aria-label":"Change recording mode"/);
     // Medal's router is in memory: the menu's links go through it
     assert.ok(menu.includes('const go=()=>{(location.hash="#",location.hash="#/settings/capture-hotkeys#linux-recording-mode",globalThis.dataRouter?.promise.then(r=>r.state.location.pathname!=="/settings/capture-hotkeys"&&r.navigate("/settings/capture-hotkeys")));onClose?.()}'));
     assert.ok(menu.includes('location.hash="#/settings/capture-hotkeys#linux-games",globalThis.dataRouter'));
     assert.match(menu, /var __medalLinuxCapture=.*return ?\(0,\w+\.jsx\)\(__medalLinuxMonitor,\{\}\)/);
     assert.match(windowAsk = r.windowQuestionDialog(read("renderer.min.js")), /\(0,\w+\.jsx\)\(__medalLinuxWindowAsk,\{\}\),\w+&&\(0,\w+\.jsx\)\(\w+,\{defaultTab:/);
+    // every file of Medal's that our code imports is there
+    for (const file of Object.keys(r.UI_PATCHES)) for (const [, from] of all(file).matchAll(/(?:\bfrom|\bimport\(?)"(\.[^"]+\.js)"/g))
+        assert.ok(existsSync(path.join(asar, path.dirname(file), from)), `${file} imports ${from}`);
     assert.match(menu, /RecordingEnabled\),\w+=!0/);
     assert.match(menu, /onOpenCaptureSource:\w+,onClose:__medalLinuxClose\}/);
     assert.match(menu, /\(0,\w+\.jsx\)\(__medalLinuxAddProgram,\{onClose:__medalLinuxClose\}\)\]\}\)/);
     assert.match(menu, /\(\w+,\{onOpenCaptureSource:\w+,onClose:\w+\}\)/);
     // search: Medal's results for the moved pages open Linux Recording, and ours are in the list
-    const build = r.searchResults(read("chunks/renderer-build.js"));
+    const build = r.searchResults(read("renderer.min.js"));
     assert.equal(build.match(/path:__medalLinuxSearchPath\(\w+\.path\)/g)?.length, 2);
     assert.match(r.searchList(read("renderer.min.js")), /storageSettingsV2:\w+=!1\}=\{\}\)=>\[\.\.\.__medalLinuxSearchEntries\(\),/);
     assert.ok(r.recorderGamesPage(read("chunks/renderer-RecorderSettings.js")).includes('shape:"trash"'));
@@ -617,16 +624,20 @@ test("recordingPage renames Capture Hotkeys and adds the other pages, or leaves 
 });
 
 test("Recording Mode: Medal's radio cards for the desktop, only the game, or off; or Medal's own without them", () => {
-    const imports = 'import{t as w}from"./renderer-Button.js";import{a as R,t as _}from"./renderer-constants-settings.js";import{t as u}from"./renderer-useSetting.js";import{t as ie}from"./renderer-RecorderModes.js";';
-    const row = 'g=()=>(0,e.jsx)(j,{id:v.anchorId,title:(0,e.jsx)(m,{children:(0,e.jsx)(t,{...v.label})}),description:(0,e.jsx)(x,{children:(0,e.jsx)(t,{...v.description})}),handler:(0,e.jsx)(G,{className:"flex items-center gap-3",children:(0,e.jsx)(E,{checked:s??!1,onCheckedChange:a})})})';
+    const imports = 'import{dC as w,Ng as u,uS as R}from"../renderer.min.js";import{t as ie}from"./renderer-help-tooltip.js";';
+    const modes = 'import{t as A}from"./renderer-SettingRadioItem.js";import{ZC as r,_c as X}from"../renderer.min.js";var Q=()=>(0,e.jsxs)(X,{name:"recording-mode",value:M,children:[]});export{Q as t};';
+    const row = 'g=()=>(0,e.jsx)(j,{id:v.anchorId,title:(0,e.jsx)(m,{children:(0,e.jsx)(t,{...v.label})}),description:(0,e.jsx)(x,{children:(0,e.jsx)(t,{...v.description})}),handler:(0,e.jsx)(G,{className:"flex items-center gap-3",children:(0,e.jsx)(E,{checked:s??!1,onCheckedChange:a})})}),'
+        + 'h=()=>{const{value:s,set:a}=u(R.GameSwitchHotkeyEnabled);return(0,e.jsx)(w,{variant:"secondary",onClick:a})}';
     const section = 'xe=()=>(0,e.jsx)(f,{header:(0,e.jsx)("div",{id:M.anchorId,children:(0,e.jsx)(p,{children:1})}),children:(0,e.jsx)(ie,{})}),q=(0,d.useMemo)';
     const end = "k=()=>(0,e.jsxs)(P,{children:[(0,e.jsx)(xe,{})]});export{k};";
     const code = `${imports}var ${row},${section};${end}`;
-    const has = () => new Set(["t"]);
+    const has = file => file.includes("RadioItem") ? "export{m as t};" : modes;
     const out = r.recorderModesPage(code, has);
-    assert.ok(out.startsWith('import{t as __mlFieldset}from"./renderer-FieldsetRootContext.js";import{t as __mlRadio}from"./renderer-SettingRadioItem.js";'));
+    assert.ok(out.startsWith('import{_c as __mlFieldset}from"../renderer.min.js";import{t as __mlRadio}from"./renderer-SettingRadioItem.js";'));
     assert.ok(out.includes('children:(0,e.jsx)(__medalLinuxModes,{})})'));
-    assert.ok(out.includes('u(R.RecordingEnabled)'));
+    // Medal's useSetting is called outside the component, whose own variables could have the same short name
+    assert.ok(out.includes('var __medalLinuxRecording=()=>u(R.RecordingEnabled);'));
+    assert.ok(out.includes('{value:rec,set:setRec}=__medalLinuxRecording();'));
     assert.ok(out.includes('(0,e.jsx)(__mlRadio,{value:"DESKTOP",label:"Record desktop"'));
     assert.ok(out.includes('value:"GAME",label:game?"Only record the game":"Only while playing"'));
     assert.ok(out.includes('value:"OFF",label:"Recording off"'));
@@ -638,18 +649,19 @@ test("Recording Mode: Medal's radio cards for the desktop, only the game, or off
     assert.ok(monitor.includes('(0,e.jsx)(w,{variant:"secondary",size:"sm",onClick:()=>MedalIPC.sendRecorderWSRequest("linuxSetRecorderOption",{key:"repickGameWindow"'));
     assert.ok(!monitor.includes("setting-disabled"));
     // without Medal's radio components, or the page as expected: Medal's own
-    assert.equal(r.recorderModesPage(code, () => new Set()), code);
+    assert.equal(r.recorderModesPage(code, () => ""), code);
     assert.equal(r.recorderModesPage(code.replace("(ie,{})", "(zz,{})"), has), code.replace("(ie,{})", "(zz,{})"));
-    assert.equal(r.importAlias(imports, "renderer-constants-settings.js", "a"), "R");
-    assert.equal(r.importAlias(imports, "renderer-constants-settings.js", "t"), "_");
+    assert.equal(r.importAlias(imports, "renderer-help-tooltip.js", "t"), "ie");
     assert.equal(r.importAlias(imports, "renderer-nope.js", "t"), null);
 });
 
 test("the top bar asks \"Is this the game?\" with Medal's dialog, next to its capture source dialog", () => {
     const code = 'x=()=>{const[a,b]=(0,h.useState)(!1),c=d(),e=f==="Auto";return(0,s.jsxs)("div",{children:[g,C&&(0,s.jsx)(ide,{defaultTab:C,recorderMode:t,onClose:M},C)]})}';
-    const out = r.windowQuestionDialog(code);
+    const dialog = 'function Bi({onClose:e,onConfirm:t,loading:r=!1}){return(0,s.jsx)(gs,{children:n||(0,s.jsx)(Y,{id:"confirmation-close-header",defaultMessage:[]}),b:(0,s.jsx)(Ge,{"data-testid":"confirmation-cancel-button",onClick:e})})}';
+    const out = r.windowQuestionDialog(`function no({a:e}){}${dialog}${code}`);
     assert.ok(out.includes('(0,s.jsx)(__medalLinuxWindowAsk,{}),C&&(0,s.jsx)(ide,{defaultTab:C'));
-    assert.ok(out.includes('import("./chunks/renderer-ConfirmationDialog.js")'));
+    assert.ok(out.includes('var __medalLinuxAskUi=()=>({Dialog:Bi,Button:Ge});'));
+    assert.equal(r.windowQuestionDialog(code), code, "without Medal's dialog, left alone");
     assert.ok(out.includes('"No, pick again"') && out.includes('"linuxGameWindowAnswer",{ok}'));
     assert.equal(r.windowQuestionDialog("const a=1;"), "const a=1;");
 });
