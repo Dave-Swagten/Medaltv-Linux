@@ -750,7 +750,7 @@ const RECORDING_PATH = "/settings/capture-hotkeys", RECORDING_LABEL = "Linux Rec
 const MOVED_PAGES = ["/settings/recorder-settings", "/settings/quality", "/settings/audio"];
 
 /**
- * Medal's search results (built in renderer-build.js) for Recorder Settings, Quality and Audio open Linux Recording,
+ * Medal's search results (built in renderer.min.js) for Recorder Settings, Quality and Audio open Linux Recording,
  * where those sections now are, and say they're on it.
  */
 function searchResults(code) {
@@ -882,8 +882,11 @@ const PENGUIN = '<g fill="none" stroke="currentColor" stroke-width="3" stroke-li
     '<path d="M24.5 31c-2 4-3 8-3 12 0 5 4.5 8 10.5 8s10.5-3 10.5-8c0-4-1-8-3-12"/><path d="M28 23.5l4 3 4-3"/></g>' +
     '<g fill="currentColor"><circle cx="28" cy="17" r="2.2"/><circle cx="36" cy="17" r="2.2"/></g>';
 
+/** The chunk with Medal's Recording Mode (its bundler names a chunk after any one of the modules in it) */
+const MODES_CHUNK = "renderer-help-tooltip.js";
+
 const UI_PATCHES = {
-    "chunks/renderer-RecorderModes.js": [
+    [`chunks/${MODES_CHUNK}`]: [
         ["no whole-session recording", /!\w+&&(\(0,\w+\.jsx\)\(\w+,\{value:\w+\.FULL_SESSION)/, "!1&&$1"],
     ],
     "chunks/renderer-RecorderSettings.js": [
@@ -922,17 +925,6 @@ const UI_PATCHES = {
         ["a Linux icon", /\(0,(\w+)\.jsx\)\(\w+,\{shape:"social-windows",size:64,className:"text-foreground-500"\}\)/,
             `(0,$1.jsx)("svg",{viewBox:"0 0 64 64",width:64,height:64,className:"text-foreground-500",dangerouslySetInnerHTML:{__html:${JSON.stringify(PENGUIN)}}})`],
     ],
-    // hotkeys: only clips (no long recording, bookmarks or screenshots), everywhere Medal lists them (the settings page,
-    // the top bar), and only Clip in Add Hotkey
-    "chunks/renderer-hotkeyConstants.js": [
-        ["only clip hotkeys", /(=\(\)=>\{const\{value:(\w+)\}=\w+\(\w+\.Hotkeys\);return Array\.isArray\(\2\)\?)\2(:\w+\})/,
-            '$1$2.filter(h=>String(h?.action).startsWith("clip"))$3'],
-    ],
-    "chunks/renderer-build.js": [["search results on Linux Recording", searchResults],
-        // as Medal hides its developer settings from search: a condition that's never met (a row's section is the
-        // last of its parent labels)
-        ["no hidden sections in search", /(,\w+\(\w+,([\w$]+)\.label\)\][^{}]*?visibleWhen:)([\w$]+)\.visibleWhen\}/,
-            `$1${JSON.stringify(SEARCH_HIDDEN)}.includes($2.anchorId)?{settingKey:"DevelopmentMode",matches:()=>!1}:$3.visibleWhen}`]],
     "chunks/renderer-CaptureHotkeys.js": [
         ["the Recording page", recordingPage],
         ["only Clip in Add Hotkey", /(,\w+=\w+\?(\w+)\.filter\(\w+=>!\w+\.has\(\w+\)\):\2)(,\w+=\w+=>\{const \w+=\w+===(\w+)\.CLIP\?)/,
@@ -943,6 +935,15 @@ const UI_PATCHES = {
             "$1return null;$2"],
         ["no Long Recording in the top bar", /(=\(\{category:\w+,recorderMode:\w+\}\)=>\{)(const\[\w+,\w+\]=\(0,\w+\.useState\)\(!1\),\{sessionHotkey:)/,
             "$1return null;$2"],
+        // hotkeys: only clips (no long recording, bookmarks or screenshots), everywhere Medal lists them (the settings
+        // page, the top bar), and only Clip in Add Hotkey (renderer-CaptureHotkeys.js)
+        ["only clip hotkeys", /(=\(\)=>\{const\{value:(\w+)\}=\w+\(\w+\.Hotkeys\);return Array\.isArray\(\2\)\?)\2(:\w+\})/,
+            '$1$2.filter(h=>String(h?.action).startsWith("clip"))$3'],
+        ["search results on Linux Recording", searchResults],
+        // as Medal hides its developer settings from search: a condition that's never met (a row's section is the
+        // last of its parent labels)
+        ["no hidden sections in search", /(,\w+\(\w+,([\w$]+)\.label\)\][^{}]*?visibleWhen:)([\w$]+)\.visibleWhen\}/,
+            `$1${JSON.stringify(SEARCH_HIDDEN)}.includes($2.anchorId)?{settingKey:"DevelopmentMode",matches:()=>!1}:$3.visibleWhen}`],
         // voice clipping (a Windows speech model), screen recording on start / switching to game capture (it's
         // always the monitor), and sounds for bookmarks, screenshots, sessions and auto clips
         ["our settings in search", searchList],
@@ -1085,20 +1086,22 @@ function statusMenu(code) {
 /**
  * "Is this {game}?" after a game's window is picked: Medal's own confirmation dialog, mounted next to the top bar's
  * capture source dialog (always there in Medal's window). The recorder says when to look (the medal-linux-game-window
- * event); Yes keeps the window, No picks again. The dialog and button come from their chunks when first needed.
+ * event); Yes keeps the window, No picks again. The dialog and its button are in renderer.min.js too.
  */
 function windowQuestionDialog(code) {
     const mount = /(\w+)&&\(0,(\w+)\.jsx\)\(\w+,\{defaultTab:\1,recorderMode:/;
     const react = code.match(/\(0,(\w+)\.useState\)\(!1\),\w+=\w+\(\),\w+=\w+==="Auto"/);
     const m = code.match(mount);
-    if (!m || !react) return code;
-    const [, , J] = m, [, R] = react;
+    const dialog = code.match(/function ([\w$]+)\(\{onClose:(?:(?!function ).)*?"confirmation-close-header".*?\(([\w$]+),\{"data-testid":"confirmation-cancel-button"/s);
+    if (!m || !react || !dialog) return code;
+    const [, , J] = m, [, R] = react, [, Dialog, Button] = dialog;
     const x = (type, props) => `(0,${J}.jsx)(${type},${props})`;
-    const component = `var __medalLinuxWindowAsk=()=>{const[q,setQ]=${R}.useState(null),[ui,setUi]=${R}.useState(null);`
-        + `${R}.useEffect(()=>{const load=()=>MedalIPC.sendRecorderWSRequest("linuxGameWindowQuestion",{}).then(r=>{setQ(r||null);`
-            + `r&&Promise.all([import("./chunks/renderer-ConfirmationDialog.js"),import("./chunks/renderer-Button.js")]).then(([d,b])=>setUi({Dialog:d.t,Button:b.t}))}).catch(()=>{});`
+    // (looked up outside the component, whose own variables could have the same short names)
+    const component = `var __medalLinuxAskUi=()=>({Dialog:${Dialog},Button:${Button}});`
+        + `var __medalLinuxWindowAsk=()=>{const[q,setQ]=${R}.useState(null);`
+        + `${R}.useEffect(()=>{const load=()=>MedalIPC.sendRecorderWSRequest("linuxGameWindowQuestion",{}).then(r=>setQ(r||null)).catch(()=>{});`
             + `load();addEventListener("medal-linux-game-window",load);return()=>removeEventListener("medal-linux-game-window",load)},[]);`
-        + `if(!q||!ui)return null;const{Dialog,Button}=ui;`
+        + `if(!q)return null;const{Dialog,Button}=__medalLinuxAskUi();`
         + `const answer=ok=>{setQ(null);MedalIPC.sendRecorderWSRequest("linuxGameWindowAnswer",{ok})};`
         + `return ${x("Dialog", `{onClose:()=>answer(!0),hideCloseButton:!0,className:"max-w-[440px]",headerLabel:"Is this "+q.game+"?",`
             + `subHeaderLabel:"Medal is recording the window \u201c"+q.title+"\u201d. Only this window ends up in your clips.",`
@@ -1153,15 +1156,17 @@ function similarTitle(title, saved) {
     return row[saved.length] === 0 || row[saved.length] < saved.length / 2;
 }
 
-/** The names a chunk of Medal's exports, read from its app; none when it can't be read */
-function medalChunkExports(file) {
+/** The code of one of Medal's chunks, read from its app; "" when it can't be read */
+function medalChunk(file) {
     try {
         // (MEDAL_ASAR: Medal's app unpacked, for the tests)
         const asar = process.env.MEDAL_ASAR || require("path").join(__dirname, "..", "_app.asar");
-        const code = require("fs").readFileSync(require("path").join(asar, "chunks", file), "utf8");
-        return new Set((code.match(/export\{([^}]*)\}/)?.[1] ?? "").split(",").map(e => e.trim().split(/\s+as\s+/).pop()));
-    } catch { return new Set(); }
+        return require("fs").readFileSync(require("path").join(asar, "chunks", file), "utf8");
+    } catch { return ""; }
 }
+
+/** The names Medal's code exports */
+const exportNames = code => new Set((code.match(/export\{([^}]*)\}/)?.[1] ?? "").split(",").map(e => e.trim().split(/\s+as\s+/).pop()));
 
 /** The local name a chunk gives an export it imports from another chunk (`import{t as ie}from"./renderer-X.js"`) */
 function importAlias(code, file, name) {
@@ -1173,25 +1178,41 @@ function importAlias(code, file, name) {
     return null;
 }
 
+/** Medal's button on a settings page, as the page itself uses it */
+const buttonAlias = code => code.match(/\(0,\w+\.jsx\)\(([\w$]+),\{variant:"/)?.[1] ?? null;
+
+/** Where a chunk imports one of its local names from: [the name it's exported as, the file], or null */
+function importOf(code, local) {
+    for (const [, list, file] of code.matchAll(/import\{([^}]*)\}from"([^"]+)"/g))
+        for (const entry of list.split(",")) {
+            const [name, as = name] = entry.trim().split(/\s+as\s+/);
+            if (as === local) return [name, file];
+        }
+    return null;
+}
+
 /**
  * Recorder Settings' Recording Mode: Medal's radio cards, one always picked. Record desktop (the monitor, all the
  * time), Only record the game (Wayland: the game's window through the desktop's screen-sharing dialog; X11: the
  * monitor while a game runs) and Medal's Recording off. With the game picked, a note that not every game is detected
- * (the game's window is in place of the monitors, recorderMonitorPage). Medal's radio components come from their own chunks, imported only
- * when Medal has them (`exportsOf`); otherwise the page stays Medal's.
+ * (the game's window is in place of the monitors, recorderMonitorPage). Medal's radio components are imported from
+ * where its own Recording Mode has them (`chunk` reads that); otherwise the page stays Medal's.
  */
-function recorderModesPage(code, exportsOf = medalChunkExports) {
+function recorderModesPage(code, chunk = medalChunk) {
     const end = /\(0,(\w+)\.jsx\)\(([\w$]+),\{\}\)\]\}\);export\{/;
     const react = code.match(/\(0,(\w+)\.useMemo\)/);
     // Medal's settings row, as its own switch rows on this page use it
     const row = code.match(/\(0,\w+\.jsx\)\((\w+),\{id:\w+\.anchorId,title:\(0,\w+\.jsx\)\((\w+),\{children:\(0,\w+\.jsx\)\(\w+,\{\.\.\.\w+\.label\}\)\}\),description:\(0,\w+\.jsx\)\((\w+),\{children:\(0,\w+\.jsx\)\(\w+,\{\.\.\.\w+\.description\}\)\}\),handler:\(0,\w+\.jsx\)\((\w+),\{className:"flex items-center gap-3",children:/);
     const J = code.match(end)?.[1];
-    const Modes = importAlias(code, "renderer-RecorderModes.js", "t"), UseSetting = importAlias(code, "renderer-useSetting.js", "t");
-    const Settings = importAlias(code, "renderer-constants-settings.js", "a"), Button = importAlias(code, "renderer-Button.js", "t");
+    const Modes = importAlias(code, MODES_CHUNK, "t"), Button = buttonAlias(code);
+    // Medal's useSetting and the names of its settings, as the page's game switching uses them
+    const [, UseSetting, Settings] = code.match(/=([\w$]+)\(([\w$]+)\.GameSwitchHotkeyEnabled\)/) ?? [];
     if (!J || !react || !row || !Modes || !UseSetting || !Settings || !Button) return code;
     const place = `(0,${J}.jsx)(${Modes},{})`;
     if (code.split(place).length !== 2) return code;
-    if (!exportsOf("renderer-FieldsetRootContext.js").has("t") || !exportsOf("renderer-SettingRadioItem.js").has("t")) return code;
+    const modes = chunk(MODES_CHUNK);
+    const group = importOf(modes, modes.match(/\(([\w$]+),\{name:"recording-mode"/)?.[1]);
+    if (!group || !exportNames(chunk("renderer-SettingRadioItem.js")).has("t")) return code;
     const [, R] = react, [, Row, Title, Desc, Handler] = row;
     const x = (type, props) => `(0,${J}.jsx)(${type},${props})`, xs = (type, props) => `(0,${J}.jsxs)(${type},${props})`;
     const button = (variant, onClick, label) => x(Button, `{variant:"${variant}",size:"sm",onClick:${onClick},children:${label}}`);
@@ -1200,9 +1221,11 @@ function recorderModesPage(code, exportsOf = medalChunkExports) {
     const note = xs('"div"', `{className:"flex items-center gap-3 rounded-lg bg-neutral-0/4 p-3",children:[`
         + `${x('"span"', `{className:"text-sm text-foreground-300",children:${JSON.stringify(DESKTOP_OFF_NOTE)}}`)},`
         + `${x('"div"', `{className:"ml-auto shrink-0",children:${button("secondary", '()=>document.getElementById("linux-games")?.scrollIntoView({behavior:"smooth",block:"start"})', '"Game detection"')}}`)}]}`);
-    const component = `import{t as __mlFieldset}from"./renderer-FieldsetRootContext.js";import{t as __mlRadio}from"./renderer-SettingRadioItem.js";`
+    const component = `import{${group[0]} as __mlFieldset}from"${group[1]}";import{t as __mlRadio}from"./renderer-SettingRadioItem.js";`
+        // (outside the component, whose own variables could have the same short names)
+        + `var __medalLinuxRecording=()=>${UseSetting}(${Settings}.RecordingEnabled);`
         + `var __medalLinuxModes=()=>{const[o,setO]=${R}.useState(null);`
-        + `${DESKTOP_SYNC(R)}const{value:rec,set:setRec}=${UseSetting}(${Settings}.RecordingEnabled);if(!o)return ${place};`
+        + `${DESKTOP_SYNC(R)}const{value:rec,set:setRec}=__medalLinuxRecording();if(!o)return ${place};`
         + `const game=!!o.values.gameOnlyAvailable,mode=rec===!1?"OFF":o.values.recordDesktop!==!1?"DESKTOP":"GAME";`
         + `const change=v=>{if(v===mode)return;if(v==="OFF")return setRec(!1);if(rec===!1)setRec(!0);if((v==="DESKTOP")===(o.values.recordDesktop!==!1))return;`
         + `const d=v==="DESKTOP";setO({...o,values:{...o.values,recordDesktop:d,gameOnly:game&&!d}});`
@@ -1229,7 +1252,7 @@ function recorderMonitorPage(code) {
     const react = code.match(/\(0,(\w+)\.useMemo\)/);
     const J = code.match(end)?.[1];
     if (!J || !section || !react) return code;
-    const [, Section, Header] = section, [, R] = react, Button = importAlias(code, "renderer-Button.js", "t");
+    const [, Section, Header] = section, [, R] = react, Button = buttonAlias(code);
     const x = (type, props) => `(0,${J}.jsx)(${type},${props})`, xs = (type, props) => `(0,${J}.jsxs)(${type},${props})`;
     const cardClass = on => `"flex w-60 flex-col gap-2 rounded-lg border-2 p-2 text-left "+(${on}?"border-success-500":"border-stroke-0/16")`;
     const card = `c=>${xs('"button"', `{type:"button",onClick:()=>change(c.value),className:${cardClass("c.value===o.values.monitor")}+" cursor-pointer"+(c.value===o.values.monitor?"":" hover:border-stroke-0/32"),children:[`
@@ -2487,7 +2510,7 @@ function install() {
 }
 
 module.exports = {
-    HOOK, PATCHES, kdeRestoreWindows, similarTitle, recorderModesPage, importAlias, windowQuestionDialog, hideIds, barePage, recordingPage, RECORDING_PAGES, searchResults, searchList, searchEntries, SEARCH_ROWS, recorderGamesPage, programName, flatpakApp, programWords, programGames, pickablePrograms, robloxPlace, robloxPlayerLog, macApp, KNOWN_GAMES, winePath, gameFolderNames, sameGame, wineGames, libraryTitles, libraryInstalls, bottlesPrograms, WINE_HELPERS, monitorField, MOVED_REDIRECT, QUALITY_PRESETS, clipSizes, editorBitrates, recorderMonitorPage, DESKTOP_OFF_NOTE, statusMenu, otherRecorders, otherRecordersText, exposeGameLookup, robloxSubgame, vdfValues, steamAppId, UI_PATCHES, GSR_FIELDS, patchRecorder, qualityPage, applySettings, hotkeys, clipLength, accelerator,
+    HOOK, PATCHES, kdeRestoreWindows, similarTitle, recorderModesPage, importAlias, exportNames, windowQuestionDialog, hideIds, barePage, recordingPage, RECORDING_PAGES, searchResults, searchList, searchEntries, SEARCH_ROWS, recorderGamesPage, programName, flatpakApp, programWords, programGames, pickablePrograms, robloxPlace, robloxPlayerLog, macApp, KNOWN_GAMES, winePath, gameFolderNames, sameGame, wineGames, libraryTitles, libraryInstalls, bottlesPrograms, WINE_HELPERS, monitorField, MOVED_REDIRECT, QUALITY_PRESETS, clipSizes, editorBitrates, recorderMonitorPage, DESKTOP_OFF_NOTE, statusMenu, otherRecorders, otherRecordersText, exposeGameLookup, robloxSubgame, vdfValues, steamAppId, UI_PATCHES, GSR_FIELDS, patchRecorder, qualityPage, applySettings, hotkeys, clipLength, accelerator,
     keyName, heldModifiers, gsrOptions, gsrArgs, audioDevices, audioOptions, audioTracks, titleTracksArgs, rebuildHeaderArgs, rebuiltAvcc, headerMismatch, mp4Avcc, avccSets, packetSets, TRACK_TITLES, audioPage, monitors, activeDisplays, captureTarget, medalResolution, medalDefaults,
     medalCodecs, install,
 };
