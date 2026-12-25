@@ -1,0 +1,49 @@
+name: Bug
+description: Medal doesn't install, start, record or clip as it should on Linux
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: What you did, what you expected, and what happened instead. Screenshots help
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: |
+        In Medal, click Share logs under Settings › MedalMod › Overview (or Help & Support), or run `medaltv --logs` if Medal doesn't open. It has your system, versions and the problems found, without your personal data. Read it through, then drag the file in here.
+
+        If it didn't install at all, paste what the installer said.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Distro and desktop
+      placeholder: CachyOS, KDE Plasma on Wayland
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: Installed with
+      options:
+        - AppImage
+        - install.sh
+    validations:
+      required: true
+  - type: input
+    id: game
+    attributes:
+      label: Game
+      description: If it's about one game, its name and how you start it
+      placeholder: Hollow Knight, from Heroic
+  - type: checkboxes
+    id: update
+    attributes:
+      label: Update
+      options:
+        - label: It worked before and broke after an update
