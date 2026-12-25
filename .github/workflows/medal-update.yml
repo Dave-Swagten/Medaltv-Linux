@@ -64,8 +64,10 @@ jobs:
           latest() {
             gh api "repos/$1/releases?per_page=20" --jq '[.[] | select((.draft or .prerelease | not) and any(.assets[]; .name == "SHA256SUMS"))][0].tag_name'
           }
-          linux=$(latest "$GITHUB_REPOSITORY") medalmod=$(latest Dave-Swagten/MedalMod)
-          [ -n "$version" ] && [ -n "$linux" ] && [ -n "$medalmod" ]
+          # (each on its own: without one of these the steps below would check main, not a release)
+          linux=$(latest "$GITHUB_REPOSITORY")
+          medalmod=$(latest Dave-Swagten/MedalMod)
+          for found in "$version" "$linux" "$medalmod"; do [ -n "$found" ] || exit 1; done
           echo "Medal $version, medaltv-linux $linux, MedalMod $medalmod"
           {
             echo "version=$version"

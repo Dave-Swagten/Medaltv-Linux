@@ -20,7 +20,9 @@ sed 's/^- /- **medaltv-linux**: /' "$tmp/linux.md" >> "$broken"
 (cd "$medalmod" && node scripts/check-medal.mjs "$packed") > "$tmp/medalmod.md"
 case $? in
     0) ;;
-    1) sed 's/^- /- **MedalMod**: /' "$tmp/medalmod.md" >> "$broken" ;;
+    1) # Node's own errors also exit with 1, but list nothing
+       [ -s "$tmp/medalmod.md" ] || { echo crash; exit; }
+       sed 's/^- /- **MedalMod**: /' "$tmp/medalmod.md" >> "$broken" ;;
     *) echo crash; exit ;;
 esac
 cat "$broken" >&2

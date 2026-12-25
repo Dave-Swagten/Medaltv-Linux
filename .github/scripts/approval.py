@@ -3,6 +3,8 @@
   approval.py approve <version> <file>          a version that passed the checks; one that's blocked stays blocked
   approval.py approve-by-hand <version> <file>  the same, and unblocks it
   approval.py block <version> <file>            nobody gets this version; if it's the approved one, back to the one before
+  approval.py held <version> <file>             notes that users were told this version is held; approving it, or a newer
+                                                one, takes the note away
 
 It's on the medal-approved branch, written by the medal-update.yml and medal-version.yml workflows.
 """
@@ -19,6 +21,10 @@ def check(version):
         raise ValueError(f"{version!r} isn't a Medal version like 2652.761.1")
 
 
+def numbers(version):
+    return [int(n) for n in version.split(".")]
+
+
 def approve(state, version, by_hand=False):
     check(version)
     if version in state["blocked"] and not by_hand:
@@ -26,7 +32,15 @@ def approve(state, version, by_hand=False):
     if version == state["approved"]:
         return state
     earlier = [v for v in [state["approved"], *state["previous"]] if v and v != version]
-    return {**state, "approved": version, "previous": earlier[:KEEP], "blocked": [v for v in state["blocked"] if v != version]}
+    new = {**state, "approved": version, "previous": earlier[:KEEP], "blocked": [v for v in state["blocked"] if v != version]}
+    if "held" in new and numbers(version) >= numbers(new["held"]):
+        del new["held"]
+    return new
+
+
+def held(state, version):
+    check(version)
+    return {**state, "held": version}
 
 
 def block(state, version):
@@ -47,6 +61,8 @@ def main(action, version, path):
             state = json.load(f)
     if action == "block":
         state = block(state, version)
+    elif action == "held":
+        state = held(state, version)
     elif action in ("approve", "approve-by-hand"):
         state = approve(state, version, by_hand=action == "approve-by-hand")
     else:

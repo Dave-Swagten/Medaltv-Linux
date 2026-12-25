@@ -23,6 +23,7 @@ on:
 
 permissions:
   contents: write
+  issues: write
 
 jobs:
   change:
@@ -43,6 +44,7 @@ jobs:
             || { echo "::error::Medal's update feed has no version $VERSION"; exit 1; }
       - name: Change it
         env:
+          GH_TOKEN: ${{ github.token }}
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
           DISCORD_ANNOUNCE_WEBHOOK: ${{ secrets.DISCORD_ANNOUNCE_WEBHOOK }}
         run: bash .github/scripts/by-hand.sh

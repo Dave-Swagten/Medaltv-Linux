@@ -7,23 +7,15 @@
 # and when that's over. RUN is the run's address.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-LABEL=medal-update
-private() { bash "$here/discord.sh" "${DISCORD_WEBHOOK:-}" "$1"; }
-public() { bash "$here/discord.sh" "${DISCORD_ANNOUNCE_WEBHOOK:-}" "$1"; }
-open_issues() { gh issue list --label "$LABEL" --state open --json number,title; }
+. "$here/lib.sh"
 
 case $RESULT in
 pass)
-    read -r before now < <(bash "$here/publish-approval.sh" approve "$VERSION" || echo failed)
-    [ -n "${now:-}" ] || { echo "Medal $VERSION passed but could not be approved" >&2; exit 1; }
+    out=$(bash "$here/publish-approval.sh" approve "$VERSION")
+    read -r before now hold <<<"$out"
     echo "Medal $VERSION passed. Approved: $now (was $before)"
-    issues=$(open_issues)
-    for n in $(jq '.[].number' <<<"$issues"); do
-        gh issue close "$n" --comment "Medal $VERSION passes every check with the latest releases ([run]($RUN))."
-    done
-    if [ "$before" != "$now" ] && [ "$issues" != "[]" ]; then
-        public "Medal $VERSION works with Medaltv-Linux now. Restart Medal to get it."
-    fi ;;
+    [ "$hold" != over ] || hold_is_over
+    close_issues "Medal $VERSION passes every check with the latest releases ([run]($RUN))." ;;
 fail)
     title="Medal $VERSION breaks medaltv-linux"
     body=$(mktemp)
@@ -56,7 +48,8 @@ $RUN"
         private "**Medal $VERSION held: $count problems**
 $list
 $RUN"
-        if [ -n "$approved" ] && [ -z "$existing" ] && ! jq -e --arg v "$VERSION" '.blocked | index($v)' <<<"$approval" >/dev/null; then
+        if [ -n "$approved" ] && [ "$(jq -r '.held // empty' <<<"$approval")" != "$VERSION" ] && ! jq -e --arg v "$VERSION" '.blocked | index($v)' <<<"$approval" >/dev/null; then
+            bash "$here/publish-approval.sh" held "$VERSION" > /dev/null
             public "Medal $VERSION doesn't work with Medaltv-Linux yet, so you'll stay on Medal $approved for now. You don't have to do anything: you'll get the new version once it's fixed."
         fi
     fi ;;

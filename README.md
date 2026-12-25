@@ -187,6 +187,7 @@ one. To check now, restart Medal. To keep your version of medaltv-linux, create
 **New Medal versions are checked first.** Medal's updates can break the changes medaltv-linux and MedalMod make to it. So
 you only get a new version once it passed an automatic check with both, usually within a few hours; until then you stay
 on the one you have. To always get Medal's newest version right away, create `~/.local/share/medaltv-linux/no-medal-hold`.
+The check uses the latest medaltv-linux, so if you keep an older one, a new Medal version can still break it.
 
 **Is a new version worse?** Close Medal and run `medaltv --rollback` to go back to the Medal version you had before, which
 is kept on your disk for this. You stay on it until there's a newer version than the one you left.

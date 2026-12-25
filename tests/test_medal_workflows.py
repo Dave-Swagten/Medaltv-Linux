@@ -65,15 +65,17 @@ class Scripts(unittest.TestCase):
     def posts(self, to):
         return [p["content"] for p in map(json.loads, self.lines("posts")) if p["to"] == to]
 
+    OVER = f"Medal {NEW} works with Medaltv-Linux now. Restart Medal to get it."
+
     def report(self, result, version=NEW, **env):
         return self.script("report.sh", RESULT=result, VERSION=version, BROKEN="- one\n- two" if result == "fail" else "", **env)
 
     # publish-approval.sh
 
     def test_publish_starts_and_continues_the_branch(self):
-        self.assertEqual(self.script("publish-approval.sh", "approve", MID), f"none {MID}")
-        self.assertEqual(self.script("publish-approval.sh", "approve", NEW), f"{MID} {NEW}")
-        self.assertEqual(self.script("publish-approval.sh", "block", NEW), f"{NEW} {MID}")
+        self.assertEqual(self.script("publish-approval.sh", "approve", MID), f"none {MID} -")
+        self.assertEqual(self.script("publish-approval.sh", "approve", NEW), f"{MID} {NEW} -")
+        self.assertEqual(self.script("publish-approval.sh", "block", NEW), f"{NEW} {MID} -")
         self.assertEqual(self.approval(), {"schema": 1, "approved": MID, "previous": [], "blocked": [NEW]})
         self.assertEqual(self.git("-C", f"{self.dir}/remote", "ls-tree", "--name-only", "medal-approved").split(), ["approved.json"])
 
@@ -100,10 +102,13 @@ class Scripts(unittest.TestCase):
 
     def test_pass_after_a_hold_closes_the_issue_and_says_so(self):
         self.report("pass", MID)
+        self.report("fail")
         self.issues(f"Medal {NEW} breaks medaltv-linux")
         self.report("pass")
         self.assertTrue(any(l.startswith("issue close 1") for l in self.lines("gh")))
-        self.assertEqual(self.posts(PUBLIC), [f"Medal {NEW} works with Medaltv-Linux now. Restart Medal to get it."])
+        self.assertEqual(self.posts(PUBLIC)[1:], [self.OVER])
+        self.report("pass")
+        self.assertEqual(len(self.posts(PUBLIC)), 2)
 
     def test_pass_of_a_blocked_version_approves_and_says_nothing(self):
         self.report("pass", MID)
@@ -128,10 +133,11 @@ class Scripts(unittest.TestCase):
 
     def test_still_failing_updates_the_issue_and_is_not_announced_again(self):
         self.report("pass", MID)
+        self.report("fail")
         self.issues("Something else", f"Medal {NEW} breaks medaltv-linux")
         self.report("fail")
         self.assertTrue(any(l.startswith("issue edit 2") for l in self.lines("gh")))
-        self.assertEqual((len(self.posts(PRIVATE)), self.posts(PUBLIC)), (1, []))
+        self.assertEqual((len(self.posts(PRIVATE)), len(self.posts(PUBLIC))), (2, 1))
 
     def test_a_release_that_breaks_on_the_approved_medal_is_only_private(self):
         self.report("pass")
@@ -187,6 +193,101 @@ class Scripts(unittest.TestCase):
         self.script("publish-approval.sh", "block", NEW)
         self.script("by-hand.sh", ACTION="approve", VERSION=NEW, ANNOUNCE="true")
         self.assertEqual((self.approval()["approved"], self.posts(PUBLIC)), (NEW, []))
+
+    def test_a_newer_version_after_an_announced_block_is_announced(self):
+        self.report("pass", OLD)
+        self.report("pass", MID)
+        self.script("by-hand.sh", ACTION="block", VERSION=MID, ANNOUNCE="true")
+        self.report("pass")
+        self.assertEqual(self.posts(PUBLIC)[1:], [self.OVER])
+
+    def test_a_newer_version_after_a_quiet_block_is_not_announced(self):
+        self.report("pass", OLD)
+        self.report("pass", MID)
+        self.script("by-hand.sh", ACTION="block", VERSION=MID, ANNOUNCE="false")
+        self.report("pass")
+        self.assertEqual(self.posts(PUBLIC), [])
+
+    def test_approving_a_held_version_by_hand_is_announced_and_closes_its_issue(self):
+        self.report("pass", MID)
+        self.report("fail")
+        self.issues(f"Medal {NEW} breaks medaltv-linux")
+        self.script("by-hand.sh", ACTION="approve", VERSION=NEW, ANNOUNCE="true")
+        self.assertEqual(self.posts(PUBLIC)[1:], [self.OVER])
+        self.assertTrue(any(l.startswith("issue close 1") for l in self.lines("gh")))
+
+    def test_approving_an_older_version_does_not_end_the_hold(self):
+        self.report("pass", MID)
+        self.report("fail")
+        self.script("by-hand.sh", ACTION="approve", VERSION=OLD, ANNOUNCE="true")
+        self.assertEqual(len(self.posts(PUBLIC)), 1)
+
+
+class CheckMedal(unittest.TestCase):
+    """check-medal.sh, with made-up projects whose checks do what the test says"""
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = tmp.name
+        self.write("bin/npm", "#!/bin/bash\n")
+        os.chmod(f"{self.dir}/bin/npm", 0o755)
+        self.write("asar/main.min.js", "")
+        self.write("app.asar", "")
+        self.write("linux/.github/scripts/medal-patches.js", "")
+        self.write("linux/tests/recorder.test.js", "")
+        self.write("mod/scripts/check-medal.mjs", "")
+
+    def write(self, name, text):
+        os.makedirs(os.path.dirname(f"{self.dir}/{name}"), exist_ok=True)
+        with open(f"{self.dir}/{name}", "w") as f:
+            f.write(text)
+
+    def check(self, result, broken=""):
+        d = self.dir
+        p = subprocess.run(["bash", f"{SCRIPTS}/check-medal.sh", f"{d}/linux", f"{d}/mod", f"{d}/app.asar", f"{d}/asar", f"{d}/broken"],
+                           env={**os.environ, "PATH": f"{d}/bin:{os.environ['PATH']}"}, capture_output=True, text=True)
+        with open(f"{d}/broken") as f:
+            self.assertEqual((p.stdout.strip(), f.read().strip()), (result, broken), p.stderr)
+
+    def test_pass(self): self.check("pass")
+
+    def test_broken_patches_fail(self):
+        self.write("linux/.github/scripts/medal-patches.js", "console.log('- a')")
+        self.write("mod/scripts/check-medal.mjs", "console.log('- b'); process.exitCode = 1")
+        self.check("fail", "- **medaltv-linux**: a\n- **MedalMod**: b")
+
+    def test_a_failing_patch_test_fails(self):
+        self.write("linux/tests/recorder.test.js", 'require("node:test")("the patches match Medal\'s code", () => { throw new Error() })')
+        self.check("fail", "- **medaltv-linux**: every patch still finds its place, but the test's checks on the patched code failed (see the run)")
+
+    def test_a_check_that_cannot_start_is_a_crash(self):
+        for name, code in [("mod/scripts/check-medal.mjs", 'import "not-there"'), ("mod/scripts/check-medal.mjs", "process.exit(2)"),
+                           ("linux/.github/scripts/medal-patches.js", "throw new Error()")]:
+            with self.subTest(code):
+                self.setUp()
+                self.write(name, code)
+                self.check("crash")
+        self.setUp()
+        os.remove(f"{self.dir}/mod/scripts/check-medal.mjs")
+        self.check("crash")
+
+
+class Workflow(unittest.TestCase):
+    def test_a_failed_release_lookup_stops_the_check(self):
+        """The "look" step, as GitHub runs it: without a release it would check main instead"""
+        with open(os.path.join(SCRIPTS, "..", "workflows", "medal-update.yml")) as f:
+            step = f.read().split("id: look")[1].split("run: |\n")[1].split("\n\n")[0]
+        step = "\n".join(line[10:] for line in step.splitlines())
+        for failing in ("Medaltv-Linux", "MedalMod", "none"):
+            with self.subTest(failing), tempfile.TemporaryDirectory() as d:
+                stubs = f"""
+                    curl() {{ : > "$RUNNER_TEMP/feed.json"; }}
+                    python3() {{ echo 1.0.0 file sha; }}
+                    gh() {{ case $2 in *{failing}/*) return 1 ;; *) echo v1 ;; esac; }}
+                """
+                env = {**os.environ, "RUNNER_TEMP": d, "GITHUB_OUTPUT": f"{d}/out", "GITHUB_REPOSITORY": "Dave-Swagten/Medaltv-Linux", "SCRIPTS": "x", "FEED": "x"}
+                p = subprocess.run(["bash", "-e", "-c", stubs + step], env=env, cwd=d, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+                self.assertEqual((p.returncode == 0, os.path.exists(f"{d}/out")), (failing == "none",) * 2, p.stdout + p.stderr)
 
 
 if __name__ == "__main__":
