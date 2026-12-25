@@ -17,7 +17,8 @@ Failures go to Discord and the existing issue.
 - Checks pass = update, checks fail = don't. A failed or crashed check never changes `approved.json`.
 - Checks test the latest *released* Medaltv-Linux and MedalMod, not `main`. Pull requests approve nothing.
 - `approved.json` is on its own branch, `medal-approved`, not `badges`.
-- The job that runs checks has read-only permissions; only a separate job can write or see `DISCORD_WEBHOOK`.
+- The job that runs checks has read-only permissions; only a separate job can write or see the secrets
+  `DISCORD_WEBHOOK` (private alerts) and `DISCORD_ANNOUNCE_WEBHOOK` (public announcements).
 - Only versions in Medal's feed, or the one already installed, can be installed. Checksums are still always checked.
 - `install.sh` must keep starting Medal when anything here is unreachable. Linux only; no new dependencies.
 
@@ -148,15 +149,24 @@ Failures go to Discord and the existing issue.
   - `fail`: open or update the issue, then Discord: `Medal <version> held: <n> problems`, the list and the run's link.
   - `crash`: Discord: `The check of Medal <version> didn't finish`. Not marked as checked, so it's retried, but a cache
     entry for the same key keeps it to one alert.
-  - Build the Discord message with `jq` and `allowed_mentions: {parse: []}`; skip it when the secret is empty.
+  - Public, on `fail`: `Medal <version> doesn't work with Medaltv-Linux yet, so you'll stay on Medal <approved> for now.
+    You don't have to do anything: you'll get the new version once it's fixed.`
+  - Public, on `pass` when a `medal-update` issue was open: `Medal <version> works with Medaltv-Linux now. Restart Medal
+    to get it.` Read the open issues before closing them.
+  - `crash` posts nothing in public.
+  - Build the Discord message with `jq` and `allowed_mentions: {parse: []}`; skip each one
+    when its secret is empty. A Discord error never fails the job or stops an approval.
 - [ ] **Step 3: `medal-version.yml`**, run by hand: `action` (`block` or `approve`) and `version`, passed through `env`.
   Refuse to approve a version Medal's feed doesn't have. Runs `approval.py`, pushes, and posts the result to Discord.
+  Blocking also posts in public: `Medal <version> has a problem on Linux. Restart Medal to go back to Medal <approved>.`
+  Input `announce` (on by default) turns that off.
 - [ ] **Step 4: Verify.** Run `actionlint` on both. Run the check steps locally against Medal 2652.761.1 with both release
   tags. Expected: `pass`. Remove a patched string from the unpacked copy and run again. Expected: `fail`, naming that patch.
 - [ ] **Step 5: Commit** "Check Medal hourly, approve what passes, alert on Discord".
 
 ## Going live (in this order)
 
-1. Dave: create the Discord webhook and save it as the secret `DISCORD_WEBHOOK`.
+1. Dave: create the Discord webhook and save it as the secret `DISCORD_WEBHOOK`; another for the medaltv-linux
+   announcement channel, as `DISCORD_ANNOUNCE_WEBHOOK`. Both in Medaltv-Linux's repository secrets.
 2. Merge. Run **Medal update check** by hand; `medal-approved` should hold Medal's current version.
 3. Release Medaltv-Linux. Users get the hold at their next start.

@@ -30,6 +30,9 @@ fix. Rule: **checks pass = update, checks fail = don't.**
 - **Pass**: approve, unless blocked. **Fail or crashed check**: file unchanged, alert.
 - **Alerts**: a private Discord channel through the `DISCORD_WEBHOOK` secret (skipped when unset), once per failure
   rather than hourly, plus the existing issue.
+- **Public announcement**: a failed check or a version blocked by hand is also posted in the Discord's medaltv-linux
+  announcement channel, in plain words, through a second secret, `DISCORD_ANNOUNCE_WEBHOOK` (skipped when unset). One
+  more post when the hold ends. No pings. A crashed check isn't announced: it says nothing about Medal.
 - **By hand**: a workflow to approve or block a version. Blocking the approved one goes back to the last good one.
 - **`install.sh`**: installs the approved version. File unreachable, or version gone from the feed: keep what's
   installed; a new install gets the newest version. A user can opt out of the hold and get the newest.
