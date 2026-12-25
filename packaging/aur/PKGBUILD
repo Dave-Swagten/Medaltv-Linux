@@ -24,7 +24,7 @@ package() {
     cd "$srcdir/Medaltv-Linux-$pkgver"
     local share="$pkgdir/usr/share/medaltv-linux"
     install -Dm755 install.sh "$share/install.sh"
-    install -Dm644 -t "$share" medalpkg.py loader.js recorder.js portal.js
+    install -Dm644 -t "$share" medalpkg.py loader.js recorder.js portal.js logs.py
     echo "v$pkgver" > "$share/VERSION"
     # tells install.sh the package provides the launcher and menu entry and updates medaltv-linux itself
     touch "$share/PACKAGED"

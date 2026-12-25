@@ -19,6 +19,9 @@ Module._load = function (request, ...rest) {
     return Object.hasOwn(stubs, request) ? stubs[request] : load.call(this, request, ...rest);
 };
 
+// Share logs (below): what its box on Medal's Help & Support page opens, and where the file is shared
+const SHARE_LOGS = "medaltv-linux:share-logs", DISCORD = "https://discord.gg/mXCenfP9kk";
+
 // Medal's tray and window buttons exist only for Windows (and macOS, which uses its own buttons). Its frameless
 // window then has no close/minimise/maximise on Linux, and closing it hides it with no tray to bring it back.
 // These edits to Medal's code turn the Windows behaviour on; each is matched by its text, so a Medal update
@@ -36,6 +39,12 @@ const fixes = {
         ["window buttons", /([\w$]+)=MedalEnv\.platform==="win32"(?=[,;])/, "$1=!0"],
         // macOS maximises by going kiosk; use Windows' maximise/restore instead
         ["maximise", /if\(MedalEnv\.platform==="win32"\)(\{if\(\w+\)\{await this\.onRestoreDown\(\))/, "if(!0)$1"],
+    ],
+    // next to Medal's own Upload logs, which goes to Medal's team
+    "chunks/renderer-HelpPage.js": [
+        ["Share logs", /(,\(0,(\w+)\.jsx\)\((\w+),\{)(id:"uploadLogs-upload-logs",)/,
+            `$1id:"medaltv-linux-share-logs",text:"Share Linux logs",subText:"Something not working on Linux? Get one file to post in the #help forum on the MedalMod Discord. Personal data is taken out.",`
+            + `buttonText:"Share logs",isBot:!0,onClick:()=>MedalIPC.openExternal("${SHARE_LOGS}")}),(0,$2.jsx)($3,{$4`],
     ],
     // the in-game overlay is Windows-only
     "chunks/renderer-SettingsLayout.js": [
@@ -104,9 +113,75 @@ if (process.platform === "linux") {
         const helpers = "^" + process.execPath.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&") + "( |$)";
         const wait = 'pid=$1 helpers=$2; shift 2; while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done; ' +
             'i=0; while [ $i -lt 50 ] && pgrep -f "$helpers" >/dev/null 2>&1; do sleep 0.2; i=$((i+1)); done; exec "$@"';
+        // (the launcher saves what the new Medal prints; without it, that goes on in this one's log)
+        let out = "ignore";
+        try { if (process.env.MEDALTV_LOG && execPath !== launcher) out = require("fs").openSync(process.env.MEDALTV_LOG, "a"); } catch {}
         spawn("/bin/sh", ["-c", wait, "medal-relaunch", String(process.pid), helpers, execPath, ...args],
-            { detached: true, stdio: "ignore", cwd: process.cwd() }).unref();
+            { detached: true, stdio: ["ignore", out, out], cwd: process.cwd() }).unref();
     };
+}
+
+// Share logs: one file to post when asking for help, made by the launcher (`medaltv --logs`, see logs.py) from what
+// it saved of this run and the one before. It's a box on Medal's Help & Support page, and MedalMod's Overview page has
+// one that uses __medaltvLinuxLogs too.
+if (process.platform === "linux") {
+    const fs = require("fs");
+    const { spawn } = require("child_process");
+    const { BrowserWindow, dialog, ipcMain, shell } = require("electron");
+    /** The report's text, with MedalMod's part (a list of lines) if given */
+    const report = globalThis.__medaltvLinuxLogs = medalMod => new Promise((resolve, reject) => {
+        const launcher = process.env.MEDALTV_LAUNCHER;
+        if (!launcher) return reject(new Error("Medal wasn't started by medaltv"));
+        const child = spawn(launcher, ["--logs", "--stdout", ...medalMod ? ["--medalmod"] : []], { stdio: ["pipe", "pipe", "pipe"], timeout: 60000 });
+        const out = [], err = [];
+        child.stdout.on("data", d => out.push(d));
+        child.stderr.on("data", d => err.push(d));
+        child.on("error", reject);
+        child.on("close", code => code === 0 ? resolve(Buffer.concat(out).toString("utf8"))
+            : reject(new Error(Buffer.concat(err).toString("utf8").trim().split("\n").pop() || `medaltv --logs stopped (${code})`)));
+        child.stdin.on("error", () => {});
+        child.stdin.end(medalMod ? JSON.stringify(medalMod) : "");
+    });
+    let sharing = false;
+    async function shareLogs(window) {
+        if (sharing) return;
+        sharing = true;
+        const show = options => window ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options);
+        try {
+            const text = await report();
+            const stamp = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16).replace(/[-:]/g, "").replace("T", "-");
+            // (a desktop without a downloads folder set has the home folder as one)
+            let folder = app.getPath("downloads");
+            const usual = path.join(app.getPath("home"), "Downloads");
+            if (!fs.existsSync(folder) || folder === app.getPath("home") && fs.existsSync(usual)) folder = usual;
+            fs.mkdirSync(folder, { recursive: true });
+            const file = path.join(folder, `medaltv-logs-${stamp}.txt`);
+            fs.writeFileSync(file, text);
+            for (;;) {
+                const { response } = await show({
+                    type: "info", title: "Share logs", message: "Your logs are ready to share", noLink: true, defaultId: 0, cancelId: 3,
+                    detail: `Saved as ${path.basename(file)} in ${path.dirname(file)}.\n\nNames, accounts and addresses were taken out, but read it through first. Then drop the file in a post in #help on Discord.`,
+                    buttons: ["Read it", "Show the file", "Open Discord", "Close"],
+                });
+                if (response === 0) await shell.openPath(file);
+                else if (response === 1) shell.showItemInFolder(file);
+                else if (response === 2) await shell.openExternal(DISCORD);
+                else break;
+            }
+        } catch (e) {
+            console.error("[medal-linux] could not make the logs file:", e.message);
+            await show({ type: "error", title: "Share logs", message: "Could not make the logs file", detail: `${e.message}\n\nRun medaltv --logs in a terminal instead.`, buttons: ["Close"] });
+        } finally { sharing = false; }
+    }
+    // the box asks for it the way Medal's pages open links, as they have no other way to reach this code
+    const handle = ipcMain.handle.bind(ipcMain);
+    ipcMain.handle = (channel, listener) => handle(channel, channel !== "shell:openExternal" ? listener
+        : (event, url, ...rest) => url === SHARE_LOGS ? void shareLogs(BrowserWindow.fromWebContents(event.sender)) : listener(event, url, ...rest));
+    // what our changes and MedalMod say in Medal's window belongs in the log too
+    app.on("web-contents-created", (_, contents) => contents.on("console-message", (event, level, message) => {
+        const text = String(event.message ?? message);
+        if (/^\[(medal-linux|MedalMod)\]/.test(text)) console.log(text);
+    }));
 }
 
 // Medal's recorder is Windows-only; recorder.js stands in for it with gpu-screen-recorder. NO_RECORDER=1 is

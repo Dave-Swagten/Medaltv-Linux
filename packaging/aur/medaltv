@@ -1,7 +1,19 @@
 #!/bin/bash
 # Starts Medal. The first time (and whenever Medal or MedalMod has a new release) it builds Medal for this user in
 # ~/.local/share/medaltv-linux, from Medal's own servers; that takes a minute.
-app=${XDG_DATA_HOME:-$HOME/.local/share}/medaltv-linux/app/medal
+data=${XDG_DATA_HOME:-$HOME/.local/share}/medaltv-linux
+app=$data/app/medal
+# medaltv --logs: one file to share when you ask for help (Medal's Share logs button makes the same one)
+if [ "${1:-}" = --logs ]; then shift; exec python3 /usr/share/medaltv-linux/logs.py "$@"; fi
+# what this run prints is kept for it, the last 5 runs (not when Medal is running already: this only opens its window)
+if ! pgrep -f "^$app( |\$)" >/dev/null 2>&1; then
+    log=$data/logs/$(date +%Y%m%d-%H%M%S)-$$.log
+    if mkdir -p "$data/logs" && (umask 077; : > "$log"); then
+        ls -1r "$data/logs" | tail -n +6 | while read -r old; do rm -f "$data/logs/$old"; done
+        export MEDALTV_LOG=$log
+        exec > >(trap '' HUP; exec tee -ia "$log") 2>&1
+    fi
+fi
 if [ ! -x "$app" ] && command -v notify-send >/dev/null; then
     notify-send -a Medal -i medal "Setting up Medal" "Downloading Medal for the first time; it starts in a minute." 2>/dev/null &
 fi
@@ -16,5 +28,6 @@ fi
 [ -x "$app" ] || { echo "medaltv: Medal isn't built; run /usr/share/medaltv-linux/install.sh to see why" >&2; exit 1; }
 # Medal restarts itself through this launcher (loader.js), so a restart updates too
 export MEDALTV_LAUNCHER=$(readlink -f "$0")
+echo "[medal-linux] Starting Medal"
 # no Chromium sandbox, which needs a root-owned setuid chrome-sandbox in a folder of the user's
 exec "$app" --no-sandbox "$@"
