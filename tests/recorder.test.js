@@ -150,6 +150,8 @@ test("gpu-screen-recorder's monitors and codecs", () => {
     assert.equal(r.captureTarget("DP-2", list), "DP-2");
     assert.deepEqual(r.medalResolution({ height: 1440 }), { width: 2560, height: 1440 });
     assert.deepEqual(r.medalResolution({ height: 1200 }), { width: 1920, height: 1080 });
+    assert.deepEqual(r.medalResolution(undefined), { width: 1920, height: 1080 }, "not 4K when the monitor isn't known");
+    assert.deepEqual(r.medalResolution({ name: "DP-1", width: 0, height: 0 }), { width: 1920, height: 1080 });
     assert.deepEqual(r.medalCodecs("section=video_codecs\nh264\nh264_software\nhevc\nhevc_hdr\nav1\nsection=containers\nmp4\n"),
         ["H264", "H265", "AV1"]);
     assert.deepEqual(r.medalCodecs(""), []);
@@ -678,4 +680,20 @@ test("the top bar asks \"Is this the game?\" with Medal's dialog, next to its ca
     assert.equal(r.windowQuestionDialog(code), code, "without Medal's dialog, left alone");
     assert.ok(out.includes('"No, pick again"') && out.includes('"linuxGameWindowAnswer",{ok}'));
     assert.equal(r.windowQuestionDialog("const a=1;"), "const a=1;");
+});
+
+test("a settings page asks the recorder again until it has the whole answer", async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const shown = [], replies = [null, { fields: [1], pending: true }, { fields: [1, 2] }];
+    let asked = 0, leave;
+    const React = { useEffect: run => { leave = run(); } };
+    const MedalIPC = { sendRecorderWSRequest: async method => { assert.equal(method, "linuxAudioOptions"); return replies[asked++]; } };
+    new Function("React", "MedalIPC", "setO", r.loadOptions("React", "linuxAudioOptions"))(React, MedalIPC, o => shown.push(o));
+    for (let i = 0; i < 5; i++) {
+        await new Promise(resolve => setImmediate(resolve));
+        t.mock.timers.tick(2000);
+    }
+    assert.deepEqual(shown, replies.slice(1));
+    assert.equal(asked, 3, "not again after that");
+    leave();
 });
