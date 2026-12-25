@@ -73,11 +73,19 @@ if ! has_gsr; then
         flatpak install --system -y "https://dl.flathub.org/repo/appstream/$GSR_FLATPAK.flatpakref" 2>&1 | progress "Installing gpu-screen-recorder"
         has_gsr || error "gpu-screen-recorder could not be installed. Install it from your app store (it's on Flathub), or Medal can't record."
     elif ! has flatpak; then
-        info "Medal records your clips with gpu-screen-recorder, which isn't installed. Install it with:
+        # few distros have it as a package; elsewhere it takes Flatpak first
+        if has pacman || { has apt-cache && apt-cache show gpu-screen-recorder >/dev/null 2>&1; }; then
+            steps=$(pkg_command gpu-screen-recorder gpu-screen-recorder gpu-screen-recorder)
+        else
+            steps="1. $(pkg_command flatpak flatpak flatpak)
 
-$(pkg_command gpu-screen-recorder gpu-screen-recorder gpu-screen-recorder)
+2. flatpak install --system https://dl.flathub.org/repo/appstream/$GSR_FLATPAK.flatpakref"
+        fi
+        info "Medal records your clips with gpu-screen-recorder, which isn't installed. To install it, run this in a terminal:
 
-or from Flathub. Medal can't record until it's there."
+$steps
+
+Then restart Medal. It can't record until then."
     fi
 fi
 
