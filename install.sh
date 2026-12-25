@@ -8,17 +8,22 @@
 #   ./install.sh               install, or update when Medal or MedalMod has a new release
 #   ./install.sh --update      what the launcher runs on every start: same, but quiet when up to date; the
 #                              launcher's copy also updates itself to medaltv-linux's latest release
+#   ./install.sh --rollback    back to the Medal version before this one, which is kept (medaltv --rollback)
 #   ./install.sh --no-medalmod install without MedalMod
 #   ./install.sh --uninstall   remove the app, launcher and menu entry (keeps your Medal data and clips)
 #
 # Installed by a package (the AUR's medaltv-linux), this script sits in /usr/share/medaltv-linux next to a PACKAGED
 # file: the package then provides the launcher (/usr/bin/medaltv) and menu entry and updates medaltv-linux itself, and
 # this script only builds Medal for each user, in ~/.local/share/medaltv-linux.
+#
+# Medal's newest version is only installed once it passed our checks: a GitHub Actions job (medal-update.yml) tries
+# each one and puts it in approved.json. Create ~/.local/share/medaltv-linux/no-medal-hold to always get the newest.
 set -euo pipefail
 
 FEED=https://cdn.medal.tv/production/electron
 MEDALMOD_REPO=${MEDALMOD_REPO:-Dave-Swagten/MedalMod}
 REPO=${MEDALTV_REPO:-Dave-Swagten/Medaltv-Linux}
+APPROVED=https://raw.githubusercontent.com/$REPO/medal-approved/approved.json
 # the Linux parts, which the launcher's copy of this installer keeps (and updates)
 FILES="install.sh medalpkg.py loader.js recorder.js portal.js logs.py"
 MEDALMOD_ASSET=medalmod-dist.zip
@@ -37,11 +42,12 @@ here=$(cd "$(dirname "$0")" && pwd)
 packaged=0
 [ -f "$here/PACKAGED" ] && packaged=1
 
-update=0 medalmod=1
+update=0 medalmod=1 rollback=0
 for arg in "$@"; do
     case $arg in
         --update) update=1 ;;
         --no-medalmod) medalmod=0 ;;
+        --rollback) rollback=1 ;;
         --uninstall)
             # (and Medal's Automatic Startup entry, which would start a Medal that's gone)
             rm -rf "$DATA" "$CACHE" "$BIN/medaltv" "$DESKTOP" "$OLD_DESKTOP" "$AUTOSTART" "$ICON"
@@ -52,6 +58,33 @@ for arg in "$@"; do
     esac
 done
 [ -f "$DATA/no-medalmod" ] && medalmod=0
+
+# --- back to the Medal version before this one ---
+# The Medal version of a build (app, or app.old: the one before). Builds from before the hold have no note of it
+# themselves; for the current one it's in $DATA/installed
+build_version() {
+    if [ ! -x "$DATA/$1/medal" ]; then return 0
+    elif [ -f "$DATA/$1/installed" ]; then cut -d' ' -f1 "$DATA/$1/installed"
+    elif [ "$1" = app ] && [ -f "$DATA/installed" ]; then cut -d' ' -f1 "$DATA/installed"; fi
+}
+older() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" = "$1" ]; }
+if [ "$rollback" = 1 ]; then
+    if pgrep -f "$DATA/app/medal" >/dev/null; then echo "Medal is running; close it first, then try again." >&2; exit 1; fi
+    now=$(build_version app) before=$(build_version app.old)
+    if [ -z "$now" ] || [ -z "$before" ] || ! older "$before" "$now"; then
+        echo "There's no earlier Medal version to go back to." >&2
+        exit 1
+    fi
+    echo "$now" > "$DATA/skip-medal"
+    rm -rf "$DATA/app.undone"
+    mv "$DATA/app" "$DATA/app.undone"
+    mv "$DATA/app.old" "$DATA/app"
+    cp "$DATA/app/installed" "$DATA/installed"
+    rm -rf "$DATA/app.undone"
+    echo "Back on Medal $before. It stays on it until there's a version newer than $now."
+    echo "If something is missing in Medal, $now may have changed its local data: to get $now again, delete $DATA/skip-medal and start Medal."
+    exit 0
+fi
 
 log() { [ "$update" = 1 ] || echo "$@"; }
 need() { command -v "$1" >/dev/null || { echo "medaltv-linux needs $1; install it with your package manager (package: $2)" >&2; exit 1; }; }
@@ -199,7 +232,22 @@ fi
 
 feed=$(curl -fsSL "$FEED/releases.production.json") \
     || { echo "Can't reach Medal's servers (cdn.medal.tv). Check your internet connection and try again." >&2; exit 1; }
-read -r medal_ver medal_file medal_sha < <(python3 "$here/medalpkg.py" newest <<<"$feed")
+read -r newest _ < <(python3 "$here/medalpkg.py" newest <<<"$feed")
+# the version that passed our checks, or the one installed when that can't be looked up
+curl -fsSL --max-time 15 -o "$CACHE/approved.json" "$APPROVED" 2>/dev/null || rm -f "$CACHE/approved.json"
+hold=hold
+[ ! -f "$DATA/no-medal-hold" ] || hold=newest
+have=$(build_version app)
+skip=$(cat "$DATA/skip-medal" 2>/dev/null || true)
+read -r medal_ver medal_file medal_sha < <(python3 "$here/medalpkg.py" pick "$CACHE/approved.json" "$have" "$skip" "$hold" <<<"$feed")
+if [ "$medal_ver" = keep ]; then
+    # Medal's feed doesn't have the installed version anymore; its package is still in the cache
+    medal_ver=$have medal_file="" medal_sha=""
+    [ ! -f "$DATA/app/package" ] || read -r _ medal_file medal_sha < "$DATA/app/package"
+fi
+if older "$medal_ver" "$newest" && [ "$newest" != "$skip" ]; then
+    echo "Medal $newest is out; staying on $medal_ver until it's checked"
+fi
 
 mm_tag=""
 if [ "$medalmod" = 1 ]; then
@@ -216,6 +264,10 @@ want="$medal_ver medalmod=${mm_tag:-none} linux=$linux_ver"
 [ "$packaged" = 0 ] || want="$want packaged"
 if [ -x "$DATA/app/medal" ] && [ "$(cat "$DATA/installed" 2>/dev/null)" = "$want" ]; then
     log "Up to date: Medal $medal_ver, MedalMod ${mm_tag:-none}"
+    exit 0
+fi
+if [ -z "$medal_file" ] || { ! grep -qF "\"$medal_file\"" <<<"$feed" && [ ! -f "$CACHE/$medal_file" ]; }; then
+    echo "Medal $medal_ver can't be downloaded anymore, so it stays as it is until the next version" >&2
     exit 0
 fi
 echo "Installing Medal $medal_ver, MedalMod ${mm_tag:-none}"
@@ -280,10 +332,23 @@ if [ -n "$mm_tag" ]; then
     [ -f "$new/resources/medalmod/main.js" ] || { echo "$MEDALMOD_ASSET has no main.js" >&2; exit 1; }
 fi
 
-rm -rf "$DATA/app.old"
-[ -d "$DATA/app" ] && mv "$DATA/app" "$DATA/app.old"
+# the build knows what it is, also once it's app.old
+echo "$medal_ver $medal_file $medal_sha" > "$new/package"
+echo "$want" > "$new/installed"
+# the build before stays as app.old, for --rollback, if it has an older Medal (not when a blocked one is replaced)
+if [ -n "$have" ] && older "$have" "$medal_ver"; then
+    [ -f "$DATA/app/installed" ] || cp "$DATA/installed" "$DATA/app/installed"
+    rm -rf "$DATA/app.old"
+    mv "$DATA/app" "$DATA/app.old"
+else
+    rm -rf "$DATA/app.undone"
+    [ ! -d "$DATA/app" ] || mv "$DATA/app" "$DATA/app.undone"
+fi
 mv "$new" "$DATA/app"
-rm -rf "$DATA/app.old"
+rm -rf "$DATA/app.undone"
+before=$(build_version app.old)
+if [ -z "$before" ] || ! older "$before" "$medal_ver"; then rm -rf "$DATA/app.old"; fi
+[ "$medal_ver" = "$have" ] || rm -f "$DATA/skip-medal"
 
 cp "$DATA/app/resources/_app.asar.unpacked/src/assets/icon/MedalApp.png" "$DATA/medal.png"
 
@@ -320,6 +385,8 @@ cat > "$BIN/medaltv.new" <<EOF
 [ -x "$DATA/python/bin/python3" ] && export PATH="$DATA/python/bin:\$PATH"
 # medaltv --logs: one file to share when you ask for help (Medal's Share logs button makes the same one)
 if [ "\${1:-}" = --logs ]; then shift; exec python3 "$DATA/installer/logs.py" "\$@"; fi
+# medaltv --rollback: back to the Medal version before this one
+if [ "\${1:-}" = --rollback ]; then exec "$DATA/installer/install.sh" --rollback; fi
 # what this run prints is kept for it, the last 5 runs (not when Medal is running already: this only opens its window)
 if ! pgrep -f "^$DATA/app/medal( |\$)" >/dev/null 2>&1; then
     log="$DATA/logs/\$(date +%Y%m%d-%H%M%S)-\$\$.log"

@@ -5,6 +5,8 @@ data=${XDG_DATA_HOME:-$HOME/.local/share}/medaltv-linux
 app=$data/app/medal
 # medaltv --logs: one file to share when you ask for help (Medal's Share logs button makes the same one)
 if [ "${1:-}" = --logs ]; then shift; exec python3 /usr/share/medaltv-linux/logs.py "$@"; fi
+# medaltv --rollback: back to the Medal version before this one
+if [ "${1:-}" = --rollback ]; then exec /usr/share/medaltv-linux/install.sh --rollback; fi
 # what this run prints is kept for it, the last 5 runs (not when Medal is running already: this only opens its window)
 if ! pgrep -f "^$app( |\$)" >/dev/null 2>&1; then
     log=$data/logs/$(date +%Y%m%d-%H%M%S)-$$.log

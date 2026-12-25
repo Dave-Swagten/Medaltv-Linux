@@ -18,9 +18,9 @@ jobs:
           node-version: 24
       - name: Recorder (Node)
         run: node --test tests/*.test.js
-      - name: Package reader (Python)
+      - name: Package reader and installer (Python)
         run: python3 -m unittest discover -s tests -v
       - name: Installer (bash syntax and shellcheck)
         run: |
           bash -n install.sh
-          shellcheck --severity=error install.sh packaging/aur/medaltv
+          shellcheck --severity=error install.sh packaging/aur/medaltv .github/scripts/*.sh

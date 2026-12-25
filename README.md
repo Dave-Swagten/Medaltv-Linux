@@ -184,6 +184,14 @@ Medal, MedalMod and medaltv-linux itself are checked for new releases every time
 one. To check now, restart Medal. To keep your version of medaltv-linux, create
 `~/.local/share/medaltv-linux/no-self-update`; Medal and MedalMod still update.
 
+**New Medal versions are checked first.** Medal's updates can break the changes medaltv-linux and MedalMod make to it. So
+you only get a new version once it passed an automatic check with both, usually within a few hours; until then you stay
+on the one you have. To always get Medal's newest version right away, create `~/.local/share/medaltv-linux/no-medal-hold`.
+The check uses the latest medaltv-linux, so if you keep an older one, a new Medal version can still break it.
+
+**Is a new version worse?** Close Medal and run `medaltv --rollback` to go back to the Medal version you had before, which
+is kept on your disk for this. You stay on it until there's a newer version than the one you left.
+
 ### Uninstall
 
 ```sh
@@ -222,8 +230,10 @@ python3 -m unittest discover -s tests
 node --test tests/*.test.js   # MEDAL_ASAR=<folder with _app.asar extracted> also checks recorder.js's patches against Medal
 ```
 
-A daily GitHub Actions job (`medal-update.yml`) runs that check on each new Medal release and opens an issue naming the
-patches it breaks.
+An hourly GitHub Actions job (`medal-update.yml`) runs that check, and MedalMod's, on each new Medal release, with the
+latest release of both. A Medal version that passes goes in `approved.json` on the `medal-approved` branch, which
+`install.sh` reads; one that doesn't opens an issue naming the patches it breaks. To block or approve a version by hand,
+run **Medal version** (`medal-version.yml`) from the Actions tab.
 
 </details>
 
