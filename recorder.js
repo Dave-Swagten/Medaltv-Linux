@@ -1347,7 +1347,7 @@ function recorderGamesPage(code) {
             + `${xs('"div"', `{className:"flex gap-2",children:[${button("add", "search", 'busy?"Looking...":"Find in Medal"', { primary: true, disabled: "busy||!name.trim()" })},`
                 + `${button("()=>setPick(null)", "arrow-left", '"Back"')}]}`)}]}`)};`
         + `return ${x(Section, `{header:${x('"div"', `{id:"linux-games",children:${x(Header, '{children:"Game detection"}')}}`)},children:${xs('"div"', `{className:"flex flex-col gap-3",children:[`
-            + `${x('"span"', '{className:"text-sm text-foreground-300",children:"Medal finds Steam games, Roblox (Sober) and Fortnite by itself. For another game, start it, then add its program here. Clips of anything Medal doesn\'t know go under Screen Recording."}')},`
+            + `${x('"span"', '{className:"text-sm text-foreground-300",children:"Medal finds Steam games, Roblox (Sober or Quadra), Fortnite and most Wine and Proton games (Heroic, Lutris, Bottles and others) by itself. For another game, start it, then add its program here. Clips of anything Medal doesn\'t know go under Screen Recording."}')},`
             + `card,`
             + `o.games.length?${xs('"div"', `{className:"flex flex-col gap-1",children:[${x('"span"', '{className:"text-xs font-medium text-foreground-300",children:"Your games"}')},...o.games.map(g=>${xs('"div"', `{className:"flex items-center gap-3 rounded-lg bg-neutral-0/4 px-3 py-2",children:[`
                 + `art(g.icon,32),${xs('"div"', `{className:"flex min-w-0 flex-1 flex-col",children:[${x('"span"', '{className:"truncate text-sm font-medium text-foreground-0",children:g.categoryName}')},`
