@@ -39,23 +39,25 @@ EOF
     if git fetch -q --depth 1 origin medal-approved 2>/dev/null; then approval=$(git show FETCH_HEAD:approved.json); fi
     approved=$(jq -r '.approved // empty' <<<"$approval")
     count=$(grep -c '^- ' <<<"$BROKEN" || true)
-    list=${BROKEN:0:1400}
+    problems="$count problems"
+    [ "$count" != 1 ] || problems="1 problem"
+    text="${BROKEN:0:3500}
+
+[Open the run]($RUN)"
     if [ "$approved" = "$VERSION" ]; then
-        private "**Our latest releases have $count problems with Medal $VERSION, and users already have it**
-$list
-$RUN"
+        private red "Users have Medal $VERSION, and our latest releases have $problems with it" "$text"
     else
-        private "**Medal $VERSION held: $count problems**
-$list
-$RUN"
+        private red "Medal $VERSION held: $problems" "$text"
         if [ -n "$approved" ] && [ "$(jq -r '.held // empty' <<<"$approval")" != "$VERSION" ] && ! jq -e --arg v "$VERSION" '.blocked | index($v)' <<<"$approval" >/dev/null; then
             bash "$here/publish-approval.sh" held "$VERSION" > /dev/null
-            public "Medal $VERSION doesn't work with Medaltv-Linux yet, so you'll stay on Medal $approved for now. You don't have to do anything: you'll get the new version once it's fixed."
+            public red "Medal $VERSION is on hold" "It doesn't work with Medaltv-Linux yet, so you'll stay on Medal $approved for now.
+You don't have to do anything: you'll get the new version once it's fixed."
         fi
     fi ;;
 crash)
-    private "**The check of Medal ${VERSION:-(version unknown)} didn't finish**, so nothing changed for users. It's tried again every hour.
-$RUN" ;;
+    private amber "The check of Medal ${VERSION:-(version unknown)} didn't finish" "Nothing changed for users. It's tried again every hour.
+
+[Open the run]($RUN)" ;;
 *)
     echo "unknown result '$RESULT'" >&2
     exit 1 ;;

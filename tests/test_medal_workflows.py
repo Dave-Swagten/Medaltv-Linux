@@ -7,6 +7,7 @@ import unittest
 
 SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".github", "scripts")
 OLD, MID, NEW = "2651.1.1", "2652.1.1", "2653.1.1"
+RED, AMBER, GREEN, BLUE = 0xE5484D, 0xF5A524, 0x46A758, 0x5865F2
 PRIVATE, PUBLIC = "https://discord.test/private", "https://discord.test/public"
 
 CURL = """#!/bin/bash
@@ -63,9 +64,11 @@ class Scripts(unittest.TestCase):
             return []
 
     def posts(self, to):
-        return [p["content"] for p in map(json.loads, self.lines("posts")) if p["to"] == to]
+        """Each card as (color, title, text)"""
+        cards = [p["embeds"][0] for p in map(json.loads, self.lines("posts")) if p["to"] == to]
+        return [(c["color"], c["title"], c["description"]) for c in cards]
 
-    OVER = f"Medal {NEW} works with Medaltv-Linux now. Restart Medal to get it."
+    OVER = (GREEN, f"Medal {NEW} works on Linux now", "Restart Medal to get it.")
 
     def report(self, result, version=NEW, **env):
         return self.script("report.sh", RESULT=result, VERSION=version, BROKEN="- one\n- two" if result == "fail" else "", **env)
@@ -124,12 +127,18 @@ class Scripts(unittest.TestCase):
         self.assertEqual(self.approval()["approved"], MID)
         self.assertTrue(any(l.startswith(f"issue create --title Medal {NEW} breaks medaltv-linux") for l in self.lines("gh")))
         [private] = self.posts(PRIVATE)
-        self.assertTrue(private.startswith(f"**Medal {NEW} held: 2 problems**"), private)
-        self.assertIn("- two", private)
-        self.assertIn("https://run.test/1", private)
+        self.assertEqual(private, (RED, f"Medal {NEW} held: 2 problems", "- one\n- two\n\n[Open the run](https://run.test/1)"))
         self.assertEqual(self.posts(PUBLIC), [
-            f"Medal {NEW} doesn't work with Medaltv-Linux yet, so you'll stay on Medal {MID} for now. "
-            "You don't have to do anything: you'll get the new version once it's fixed."])
+            (RED, f"Medal {NEW} is on hold", f"It doesn't work with Medaltv-Linux yet, so you'll stay on Medal {MID} for now.\n"
+             "You don't have to do anything: you'll get the new version once it's fixed.")])
+
+    def test_one_problem_is_not_problems(self):
+        self.script("report.sh", RESULT="fail", VERSION=NEW, BROKEN="- one")
+        self.assertEqual(self.posts(PRIVATE)[0][1], f"Medal {NEW} held: 1 problem")
+
+    def test_a_long_list_keeps_the_link(self):
+        self.script("report.sh", RESULT="fail", VERSION=NEW, BROKEN="- one\n" * 2000)
+        self.assertTrue(self.posts(PRIVATE)[0][2].endswith("[Open the run](https://run.test/1)"))
 
     def test_still_failing_updates_the_issue_and_is_not_announced_again(self):
         self.report("pass", MID)
@@ -142,13 +151,14 @@ class Scripts(unittest.TestCase):
     def test_a_release_that_breaks_on_the_approved_medal_is_only_private(self):
         self.report("pass")
         self.report("fail")
-        self.assertIn("users already have it", self.posts(PRIVATE)[0])
+        self.assertEqual(self.posts(PRIVATE)[0][:2], (RED, f"Users have Medal {NEW}, and our latest releases have 2 problems with it"))
         self.assertEqual(self.posts(PUBLIC), [])
 
     def test_crash_is_only_private_and_changes_nothing(self):
         self.report("pass", MID)
         self.report("crash")
-        self.assertIn(f"The check of Medal {NEW} didn't finish", self.posts(PRIVATE)[0])
+        self.assertEqual(self.posts(PRIVATE), [(AMBER, f"The check of Medal {NEW} didn't finish",
+                         "Nothing changed for users. It's tried again every hour.\n\n[Open the run](https://run.test/1)")])
         self.assertEqual((self.approval()["approved"], self.posts(PUBLIC)), (MID, []))
 
     def test_an_unknown_result_never_approves(self):
@@ -162,10 +172,12 @@ class Scripts(unittest.TestCase):
         self.assertEqual((self.approval()["approved"], self.lines("posts")), (NEW, []))
 
     def test_messages_ping_nobody_and_fit(self):
-        self.script("discord.sh", PRIVATE, "@everyone " + "x" * 5000)
+        self.script("discord.sh", PRIVATE, "red", "t" * 500, "@everyone " + "x" * 5000)
         [post] = map(json.loads, self.lines("posts"))
         self.assertEqual(post["allowed_mentions"], {"parse": []})
-        self.assertLessEqual(len(post["content"]), 2000)
+        self.assertLessEqual(len(post["embeds"][0]["title"]), 256)
+        self.assertLessEqual(len(post["embeds"][0]["description"]), 4096)
+        self.assertNotIn("flags", post)  # 4 would hide the card
 
     # by-hand.sh
 
@@ -174,8 +186,8 @@ class Scripts(unittest.TestCase):
         self.report("pass")
         self.script("by-hand.sh", ACTION="block", VERSION=NEW, ANNOUNCE="true")
         self.assertEqual(self.approval()["approved"], MID)
-        self.assertEqual(self.posts(PUBLIC), [f"Medal {NEW} has a problem on Linux. Restart Medal to go back to Medal {MID}."])
-        self.assertEqual(len(self.posts(PRIVATE)), 1)
+        self.assertEqual(self.posts(PUBLIC), [(RED, f"Medal {NEW} has a problem on Linux", f"Restart Medal to go back to Medal {MID}.")])
+        self.assertEqual(self.posts(PRIVATE), [(BLUE, f"Medal {NEW} blocked by hand", f"Users now get Medal {MID}.")])
 
     def test_block_by_hand_can_stay_quiet(self):
         self.report("pass", MID)

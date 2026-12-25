@@ -9,10 +9,12 @@ action=$ACTION
 out=$(bash "$here/publish-approval.sh" "$action" "$VERSION")
 read -r before now hold <<<"$out"
 echo "Approved: $now (was $before)"
-private "By hand: $ACTION Medal $VERSION. Users now get Medal $now."
+what=approved
+[ "$ACTION" != block ] || what=blocked
+private blue "Medal $VERSION $what by hand" "Users now get Medal $now."
 if [ "$ACTION" = block ] && [ "$before" = "$VERSION" ] && [ "$ANNOUNCE" = true ]; then
     bash "$here/publish-approval.sh" held "$VERSION" > /dev/null
-    public "Medal $VERSION has a problem on Linux. Restart Medal to go back to Medal $now."
+    public red "Medal $VERSION has a problem on Linux" "Restart Medal to go back to Medal $now."
 fi
 [ "$hold" != over ] || hold_is_over
 if [ "$ACTION" = approve ]; then close_issues "Medal $VERSION was approved by hand." "Medal $VERSION breaks medaltv-linux"; fi
