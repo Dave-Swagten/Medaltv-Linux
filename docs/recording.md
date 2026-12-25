@@ -1,6 +1,6 @@
 # Recording clips: the details
 
-The [README](../README.md#-recording-clips) has what you need to get started. This page is the reference: how your game
+The [recording guide](https://dave-swagten.github.io/MedalMod/linux/recording/) has what you need to get started. This page is the reference: how your game
 is found, what each settings page does on Linux, and how to add clips from other recorders.
 
 - [How it records](#how-it-records)
