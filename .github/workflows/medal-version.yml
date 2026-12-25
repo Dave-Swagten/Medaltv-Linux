@@ -1,0 +1,48 @@
+# Blocks or approves a Medal version by hand (Actions › Medal version › Run workflow).
+#   block    for one that passed the checks but doesn't work: nobody gets it anymore, and who has it goes back to the
+#            approved version before it when they next start Medal
+#   approve  for one that failed the checks over something harmless, or to undo a block
+# medal-update.yml approves the versions that pass by itself.
+name: Medal version
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: What to do
+        type: choice
+        options: [block, approve]
+        required: true
+      version:
+        description: Medal version, like 2652.761.1
+        required: true
+      announce:
+        description: Tell users in the public Discord channel when a block sends them back
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  change:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ACTION: ${{ inputs.action }}
+      VERSION: ${{ inputs.version }}
+      ANNOUNCE: ${{ inputs.announce }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Does Medal's feed have it?
+        if: inputs.action == 'approve'
+        run: |
+          curl -fsSL --retry 3 https://cdn.medal.tv/production/electron/releases.production.json \
+            | jq -e --arg v "$VERSION" 'any(.Assets[]; .Type == "Full" and .Version == $v)' > /dev/null \
+            || { echo "::error::Medal's update feed has no version $VERSION"; exit 1; }
+      - name: Change it
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+          DISCORD_ANNOUNCE_WEBHOOK: ${{ secrets.DISCORD_ANNOUNCE_WEBHOOK }}
+        run: bash .github/scripts/by-hand.sh

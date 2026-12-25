@@ -23,4 +23,4 @@ jobs:
       - name: Installer (bash syntax and shellcheck)
         run: |
           bash -n install.sh
-          shellcheck --severity=error install.sh packaging/aur/medaltv
+          shellcheck --severity=error install.sh packaging/aur/medaltv .github/scripts/*.sh
