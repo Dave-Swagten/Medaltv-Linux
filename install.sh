@@ -166,8 +166,15 @@ install_gsr() {
     elif command -v apt-get >/dev/null && apt-cache show gpu-screen-recorder >/dev/null 2>&1; then how="sudo apt-get install -y gpu-screen-recorder"
     elif command -v flatpak >/dev/null; then how="flatpak install --system -y https://dl.flathub.org/repo/appstream/$GSR_FLATPAK.flatpakref"
     else
-        echo "Medal records clips with gpu-screen-recorder, which isn't installed. Install it from your package manager or" >&2
-        echo "Flathub ($GSR_FLATPAK; https://git.dec05eba.com/gpu-screen-recorder/about/), then start Medal again." >&2
+        # few distros have it as a package; elsewhere it takes Flatpak first
+        how="install flatpak with your package manager"
+        if command -v apt-get >/dev/null; then how="sudo apt install flatpak"
+        elif command -v dnf >/dev/null; then how="sudo dnf install flatpak"
+        elif command -v zypper >/dev/null; then how="sudo zypper install flatpak"; fi
+        echo "Medal records clips with gpu-screen-recorder, which isn't installed. Install it from Flathub:" >&2
+        echo "    1. $how" >&2
+        echo "    2. flatpak install --system https://dl.flathub.org/repo/appstream/$GSR_FLATPAK.flatpakref" >&2
+        echo "Then start Medal again; it can't record until then." >&2
         return
     fi
     echo "Medal records clips with gpu-screen-recorder, which isn't installed (or only for you, not system-wide). Install it with:"
