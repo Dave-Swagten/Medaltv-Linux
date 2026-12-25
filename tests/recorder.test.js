@@ -344,6 +344,20 @@ test("otherRecorders finds recorders Medal didn't start, and which app started t
     assert.deepEqual(r.otherRecorders(procs.filter(p => p.pid < 200), 100), []);
 });
 
+test("startedRecorders finds the recorder in a Flatpak's sandbox, and only that one", () => {
+    const procs = [
+        { pid: 100, ppid: 1, comm: "medal", argv0: "medal" },
+        { pid: 101, ppid: 100, comm: "bwrap", argv0: "bwrap" },
+        { pid: 102, ppid: 101, comm: "bwrap", argv0: "bwrap" },
+        { pid: 103, ppid: 102, comm: "gpu-screen-reco", argv0: "gpu-screen-recorder" },
+        { pid: 104, ppid: 103, comm: "gsr-kms-server", argv0: "gsr-kms-server" },
+        { pid: 300, ppid: 1, comm: "gpu-screen-reco", argv0: "gpu-screen-recorder" },
+    ];
+    assert.deepEqual(r.startedRecorders(procs, 101), [103]);
+    assert.deepEqual(r.startedRecorders(procs, 103), [103], "started directly")
+    assert.deepEqual(r.startedRecorders(procs.slice(0, 3), 101), [], "the sandbox is still starting");
+});
+
 test("otherRecordersText names the apps, or says it's left over", () => {
     assert.match(r.otherRecordersText([{ pid: 1, by: "viceclipper" }]), /^viceclipper is also recording your screen/);
     assert.match(r.otherRecordersText([{ pid: 1, by: "a" }, { pid: 2, by: "b" }]), /^a and b are also/);

@@ -565,6 +565,12 @@ function otherRecorders(procs, medalPid) {
         });
 }
 
+/** The gpu-screen-recorder that process `pid` is or runs (in a Flatpak's sandbox), from the same `procs`; [] if none yet */
+function startedRecorders(procs, pid) {
+    if (exeName(procs.find(p => p.pid === pid)?.argv0) === "gpu-screen-recorder") return [pid];
+    return procs.filter(p => p.ppid === pid).flatMap(p => startedRecorders(procs, p.pid));
+}
+
 /** What Medal's notice says about other recorders in its way */
 function otherRecordersText(list) {
     const apps = [...new Set(list.map(r => r.by).filter(Boolean))];
@@ -1431,7 +1437,7 @@ function install() {
     const fs = require("fs");
     const path = require("path");
     const net = require("net");
-    const { spawn, execFile } = require("child_process");
+    const { spawn, execFile, execFileSync } = require("child_process");
     const { randomUUID } = require("crypto");
     const log = (...a) => console.log("[medal-linux] recorder:", ...a);
     const warn = (...a) => console.warn("[medal-linux] recorder:", ...a);
@@ -1472,14 +1478,19 @@ function install() {
     const onPath = cmd => (process.env.PATH || "").split(":").some(d => {
         try { fs.accessSync(path.join(d, cmd), fs.constants.X_OK); return true; } catch { return false; }
     });
+    const flatpakInstalled = () => {
+        try { execFileSync("flatpak", ["info", GSR_FLATPAK], { stdio: "ignore", timeout: 10000 }); return true; } catch { return false; }
+    };
     /** How to start gpu-screen-recorder, and a folder for its control socket that it can reach */
     function gsrCommand() {
         if (onPath("gpu-screen-recorder"))
             return { cmd: "gpu-screen-recorder", pre: [], socketDir: process.env.XDG_RUNTIME_DIR || app.getPath("temp") };
         // a Flatpak app has its own /run and /tmp, but sees its ~/.var/app folder at the same path
         const flatpakDir = path.join(app.getPath("home"), ".var", "app", GSR_FLATPAK);
-        if (onPath("flatpak") && fs.existsSync(flatpakDir))
-            return { cmd: "flatpak", pre: ["run", "--command=gpu-screen-recorder", GSR_FLATPAK], socketDir: path.join(flatpakDir, "cache") };
+        // (made when the app first runs, so one just installed is asked for)
+        // --die-with-parent: otherwise the recorder goes on in its sandbox when `flatpak run` is killed
+        if (onPath("flatpak") && (fs.existsSync(flatpakDir) || flatpakInstalled()))
+            return { cmd: "flatpak", pre: ["run", "--die-with-parent", "--command=gpu-screen-recorder", GSR_FLATPAK], socketDir: path.join(flatpakDir, "cache") };
         return null;
     }
     const gsrQuery = flag => new Promise(resolve => {
@@ -1510,10 +1521,14 @@ function install() {
     const recordDesktop = () => options.recordDesktop !== false;
     const recording = () => !!ws && medal.RecordingEnabled !== false && (recordDesktop() || !!game);
 
+    // Medal can send its settings while the monitors are still being looked up; a recorder started then would record
+    // "screen", and be replaced a moment later
+    let devicesFound = false;
+
     function startGsr() {
         // the clip hotkeys are bound while Medal records (a game starting, with only the game recorded)
         whenReady(registerHotkeys);
-        if (!medal.ClipFolder) return;
+        if (!medal.ClipFolder || !devicesFound) return;
         if (!recording()) return stopGsr();
         const outputDir = path.join(medal.ClipFolder, "Clips", "Screen Recording");
         fs.mkdirSync(outputDir, { recursive: true });
@@ -1543,7 +1558,7 @@ function install() {
         log(how.cmd, args.join(" "));
         // will-quit doesn't run when Medal is killed, crashes or restarts with app.exit(), which left the recorder
         // running with its replay buffer. setpriv asks the kernel to stop it when Medal goes, however it goes.
-        // (Flatpak's sandbox already dies with its parent.)
+        // (Flatpak's sandbox then dies with it: --die-with-parent.)
         const withParent = onPath("setpriv") ? ["setpriv", "--pdeathsig", "INT", "--"] : [];
         const [cmd, ...cmdArgs] = [...withParent, how.cmd, ...args];
         const child = spawn(cmd, cmdArgs, { stdio: ["ignore", "pipe", "pipe"] });
@@ -1721,7 +1736,12 @@ function install() {
         });
         const done = exited.then(() => { if (stopping === done) stopping = null; });
         stopping = done;
-        child.kill("SIGINT");
+        // bwrap, which runs the Flatpak, dies of a signal without passing it on: the recorder in it is asked itself,
+        // and bwrap exits after it
+        let recorders = [];
+        try { recorders = startedRecorders(readProcs(), child.pid); } catch {}
+        if (!recorders.length) return void child.kill("SIGINT");
+        for (const pid of recorders) try { process.kill(pid, "SIGINT"); } catch {} // gone already
     }
 
     /** Asks gpu-screen-recorder to save the last `seconds`; resolves with the saved file */
@@ -2467,6 +2487,7 @@ function install() {
             try {
                 await call("handshake", { preferredVersion: 1, supportedVersions: [1] });
                 await Promise.all([findMonitors(), findAudioDevices()]);
+                devicesFound = true;
                 onSettings(await call("recordingSettings"));
                 await setDefaults().catch(e => warn("could not set gpu-screen-recorder's defaults:", e.message));
                 await call("recordingReady");
@@ -2510,7 +2531,7 @@ function install() {
 }
 
 module.exports = {
-    HOOK, PATCHES, kdeRestoreWindows, similarTitle, recorderModesPage, importAlias, exportNames, windowQuestionDialog, hideIds, barePage, recordingPage, RECORDING_PAGES, searchResults, searchList, searchEntries, SEARCH_ROWS, recorderGamesPage, programName, flatpakApp, programWords, programGames, pickablePrograms, robloxPlace, robloxPlayerLog, macApp, KNOWN_GAMES, winePath, gameFolderNames, sameGame, wineGames, libraryTitles, libraryInstalls, bottlesPrograms, WINE_HELPERS, monitorField, MOVED_REDIRECT, QUALITY_PRESETS, clipSizes, editorBitrates, recorderMonitorPage, DESKTOP_OFF_NOTE, statusMenu, otherRecorders, otherRecordersText, exposeGameLookup, robloxSubgame, vdfValues, steamAppId, UI_PATCHES, GSR_FIELDS, patchRecorder, qualityPage, applySettings, hotkeys, clipLength, accelerator,
+    HOOK, PATCHES, kdeRestoreWindows, similarTitle, recorderModesPage, importAlias, exportNames, windowQuestionDialog, hideIds, barePage, recordingPage, RECORDING_PAGES, searchResults, searchList, searchEntries, SEARCH_ROWS, recorderGamesPage, programName, flatpakApp, programWords, programGames, pickablePrograms, robloxPlace, robloxPlayerLog, macApp, KNOWN_GAMES, winePath, gameFolderNames, sameGame, wineGames, libraryTitles, libraryInstalls, bottlesPrograms, WINE_HELPERS, monitorField, MOVED_REDIRECT, QUALITY_PRESETS, clipSizes, editorBitrates, recorderMonitorPage, DESKTOP_OFF_NOTE, statusMenu, otherRecorders, startedRecorders, otherRecordersText, exposeGameLookup, robloxSubgame, vdfValues, steamAppId, UI_PATCHES, GSR_FIELDS, patchRecorder, qualityPage, applySettings, hotkeys, clipLength, accelerator,
     keyName, heldModifiers, gsrOptions, gsrArgs, audioDevices, audioOptions, audioTracks, titleTracksArgs, rebuildHeaderArgs, rebuiltAvcc, headerMismatch, mp4Avcc, avccSets, packetSets, TRACK_TITLES, audioPage, monitors, activeDisplays, captureTarget, medalResolution, medalDefaults,
     medalCodecs, install,
 };
