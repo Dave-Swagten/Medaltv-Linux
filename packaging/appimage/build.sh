@@ -13,7 +13,7 @@ app=$work/AppDir
 mkdir -p "$app/medaltv-linux" "$app/python" "$out"
 
 # medaltv-linux's files, as a release has them
-(cd "$repo" && cp install.sh medalpkg.py loader.js recorder.js portal.js "$app/medaltv-linux/")
+(cd "$repo" && cp install.sh medalpkg.py loader.js recorder.js portal.js logs.py "$app/medaltv-linux/")
 echo "$version" > "$app/medaltv-linux/VERSION"
 cp "$repo/packaging/appimage/AppRun" "$app/AppRun"
 # appimagetool makes .DirIcon from this PNG; the catalog refuses an SVG one

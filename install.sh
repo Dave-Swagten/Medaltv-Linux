@@ -20,7 +20,7 @@ FEED=https://cdn.medal.tv/production/electron
 MEDALMOD_REPO=${MEDALMOD_REPO:-Dave-Swagten/MedalMod}
 REPO=${MEDALTV_REPO:-Dave-Swagten/Medaltv-Linux}
 # the Linux parts, which the launcher's copy of this installer keeps (and updates)
-FILES="install.sh medalpkg.py loader.js recorder.js portal.js"
+FILES="install.sh medalpkg.py loader.js recorder.js portal.js logs.py"
 MEDALMOD_ASSET=medalmod-dist.zip
 
 DATA=${XDG_DATA_HOME:-$HOME/.local/share}/medaltv-linux
@@ -134,6 +134,21 @@ verify() { # file sha256 what: stops the install, and drops the file, when it do
 }
 
 if [ "$here" = "$DATA/installer" ] && [ ! -f "$DATA/no-self-update" ]; then self_update "$@"; fi
+
+# a version from before one of these files existed only took along the files it knew when it updated itself to this one;
+# the others are in the release it downloaded and checked
+for f in $FILES; do
+    [ ! -f "$here/$f" ] || continue
+    ver=$(version_of "$here")
+    if tar -xzOf "$CACHE/medaltv-linux-$ver.tar.gz" "medaltv-linux-$ver/$f" > "$here/$f.new" 2>/dev/null; then
+        mv "$here/$f.new" "$here/$f"
+    else
+        rm -f "$here/$f.new"
+        [ "$here" != "$DATA/installer" ] || echo v0.0.0 > "$here/VERSION" # so the next start downloads the release again
+        echo "medaltv-linux's $f is missing" >&2
+        exit 1
+    fi
+done
 
 # shortcut: one Medal running at a time; an update would swap its files while it runs
 if pgrep -f "$DATA/app/medal" >/dev/null; then
@@ -289,19 +304,33 @@ if [ "$here" != "$DATA/installer" ]; then
 fi
 chmod +x "$DATA/installer/install.sh"
 
-cat > "$BIN/medaltv" <<EOF
+# (put in place whole: the launcher that's running this is the file being replaced)
+cat > "$BIN/medaltv.new" <<EOF
 #!/usr/bin/env bash
 # Starts Medal; checks for a new release of Medal, MedalMod or medaltv-linux first
 # (with the Python the AppImage brought, if it set Medal up)
 [ -x "$DATA/python/bin/python3" ] && export PATH="$DATA/python/bin:\$PATH"
+# medaltv --logs: one file to share when you ask for help (Medal's Share logs button makes the same one)
+if [ "\${1:-}" = --logs ]; then shift; exec python3 "$DATA/installer/logs.py" "\$@"; fi
+# what this run prints is kept for it, the last 5 runs (not when Medal is running already: this only opens its window)
+if ! pgrep -f "^$DATA/app/medal( |\$)" >/dev/null 2>&1; then
+    log="$DATA/logs/\$(date +%Y%m%d-%H%M%S)-\$\$.log"
+    if mkdir -p "$DATA/logs" && (umask 077; : > "\$log"); then
+        ls -1r "$DATA/logs" | tail -n +6 | while read -r old; do rm -f "$DATA/logs/\$old"; done
+        export MEDALTV_LOG="\$log"
+        exec > >(trap '' HUP; exec tee -ia "\$log") 2>&1
+    fi
+fi
 "$DATA/installer/install.sh" --update || echo "medaltv: update failed, starting the installed version" >&2
 # Medal restarts itself through this launcher (loader.js), so a restart updates too
 export MEDALTV_LAUNCHER="$BIN/medaltv"
+echo "[medal-linux] Starting Medal"
 # shortcut: no Chromium sandbox, which needs a root-owned setuid chrome-sandbox; fine for a trusted app,
 # set it up by hand (chown root + chmod 4755 on $DATA/app/chrome-sandbox) to drop the flag
 exec "$DATA/app/medal" --no-sandbox "\$@"
 EOF
-chmod +x "$BIN/medaltv"
+chmod +x "$BIN/medaltv.new"
+mv "$BIN/medaltv.new" "$BIN/medaltv"
 
 rm -f "$OLD_DESKTOP"
 cat > "$DESKTOP" <<EOF

@@ -310,7 +310,7 @@ open the replay settings, switch to **Advanced view** (the General section only 
 Medal's Windows recorder); `loader.js` becomes `resources/app/index.js`, stubs the Windows-only modules and turns on
 Medal's Windows tray icon and window buttons (which Medal only has on Windows) and Automatic Startup before starting
 Medal (or MedalMod). `recorder.js` is Medal's recorder for Linux (how it works is at its top); `portal.js` binds its
-hotkeys through the desktop's GlobalShortcuts portal.
+hotkeys through the desktop's GlobalShortcuts portal. `logs.py` makes the file Share logs gives you.
 
 ```sh
 python3 -m unittest discover -s tests
@@ -323,6 +323,11 @@ naming the patches it breaks.
 </details>
 
 ## 💬 Community
+
+Something not working? Use **Share logs** in Medal, under Settings › MedalMod › Overview (or Help & Support, without
+MedalMod), or run `medaltv --logs` if Medal doesn't open. It makes one file with your system, the problems it found and what
+the last two runs said. Names, accounts, addresses and window titles are taken out; read it through, then drop it in a
+post in #help on Discord. Nothing is sent by itself. The last 5 runs are kept in `~/.local/share/medaltv-linux/logs`.
 
 Questions and help: **[MedalMod Discord](https://discord.gg/mXCenfP9kk)**. Bugs: [GitHub issues](https://github.com/Dave-Swagten/medaltv-linux/issues).
 

@@ -6,7 +6,7 @@ override_dh_auto_build:
 
 override_dh_auto_install:
 	install -Dm755 install.sh debian/medaltv-linux/usr/share/medaltv-linux/install.sh
-	install -Dm644 -t debian/medaltv-linux/usr/share/medaltv-linux medalpkg.py loader.js recorder.js portal.js
+	install -Dm644 -t debian/medaltv-linux/usr/share/medaltv-linux medalpkg.py loader.js recorder.js portal.js logs.py
 	echo "v$$(dpkg-parsechangelog -S Version | sed 's/-.*//')" > debian/medaltv-linux/usr/share/medaltv-linux/VERSION
 	touch debian/medaltv-linux/usr/share/medaltv-linux/PACKAGED
 	install -Dm755 packaging/aur/medaltv debian/medaltv-linux/usr/bin/medaltv
