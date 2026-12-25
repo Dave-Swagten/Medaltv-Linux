@@ -1,0 +1,56 @@
+# The README's "active installs" badge, updated every day from GitHub's own download counts (nothing is tracked).
+# Every install downloads a new release's .tar.gz once, when the launcher updates itself (install.sh).
+# So the most downloads one release got is about how many installs there are: of the releases from the last 30 days, as
+# a new one starts at 0, and always the newest one. An estimate: reinstalls count too.
+# The number is on the badges branch, which only ever has this one file; shields.io draws the badge from it.
+name: Active installs badge
+
+on:
+  schedule:
+    - cron: "47 5 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/installs-badge.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: installs-badge
+
+jobs:
+  badge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Count
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASSET: .tar.gz
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -c --arg asset "$ASSET" '
+            [.[] | select((.draft or .prerelease) | not)] | sort_by(.published_at) | reverse
+            | [.[0], (.[1:][] | select((.published_at | fromdate) > now - 30 * 86400))]
+            | [.[].assets[] | select(.name | endswith($asset)) | .download_count] | max // error("no downloads found")
+            | (if . < 10 then "\(.)" else "~\(. - . % 10)" end)
+            | { schemaVersion: 1, label: "active installs", message: ., color: "b8e63c", labelColor: "14160f" }
+          ' > "$RUNNER_TEMP/active-installs.json"
+          cat "$RUNNER_TEMP/active-installs.json"
+
+      - name: Publish
+        shell: bash
+        run: |
+          if git fetch -q --depth 1 origin badges && git show FETCH_HEAD:active-installs.json | cmp -s - "$RUNNER_TEMP/active-installs.json"; then
+            echo "No change"
+            exit 0
+          fi
+          git checkout -q --orphan badges
+          git rm -rfq .
+          cp "$RUNNER_TEMP/active-installs.json" .
+          git add active-installs.json
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -qm "Active installs"
+          git push -qf origin badges
