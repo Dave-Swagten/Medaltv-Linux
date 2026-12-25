@@ -20,7 +20,7 @@ fi
 # the deb and rpm packages only recommend gpu-screen-recorder (few distros have it): say where to get it
 gsr=com.dec05eba.gpu_screen_recorder
 if ! command -v gpu-screen-recorder >/dev/null && ! { command -v flatpak >/dev/null && flatpak info "$gsr" >/dev/null 2>&1; }; then
-    echo "medaltv: Medal records with gpu-screen-recorder, which isn't installed: flatpak install flathub $gsr" >&2
+    echo "medaltv: Medal records with gpu-screen-recorder, which isn't installed: flatpak install --system https://dl.flathub.org/repo/appstream/$gsr.flatpakref" >&2
     command -v notify-send >/dev/null && notify-send -a Medal -i medal "Medal can't record yet" \
         "Install gpu-screen-recorder from Flathub or your package manager." 2>/dev/null &
 fi

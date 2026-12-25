@@ -64,11 +64,13 @@ $(pkg_command ffmpeg ffmpeg ffmpeg)
 
 Setting up Medal now."
 fi
-has_gsr() { has gpu-screen-recorder || { has flatpak && flatpak info "$GSR_FLATPAK" >/dev/null 2>&1; }; }
+# (system-wide: it runs its KMS server from /var/lib/flatpak, so a --user one can't record a monitor)
+has_gsr() { has gpu-screen-recorder || { has flatpak && flatpak info --system "$GSR_FLATPAK" >/dev/null 2>&1; }; }
 if ! has_gsr; then
     if has flatpak && ask "Medal records your clips with gpu-screen-recorder, which isn't installed. Install it from Flathub now?" "Install"; then
-        { flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo 2>&1
-          flatpak install --user -y --noninteractive flathub "$GSR_FLATPAK" 2>&1; } | progress "Installing gpu-screen-recorder"
+        # not --noninteractive, which also keeps it from asking for a password
+        # (by its link, which also adds Flathub when the system doesn't have it)
+        flatpak install --system -y "https://dl.flathub.org/repo/appstream/$GSR_FLATPAK.flatpakref" 2>&1 | progress "Installing gpu-screen-recorder"
         has_gsr || error "gpu-screen-recorder could not be installed. Install it from your app store (it's on Flathub), or Medal can't record."
     elif ! has flatpak; then
         info "Medal records your clips with gpu-screen-recorder, which isn't installed. Install it with:

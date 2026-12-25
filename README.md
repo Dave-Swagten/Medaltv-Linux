@@ -87,6 +87,9 @@ Prefer a step-by-step guide? See [Medal on Linux](https://dave-swagten.github.io
 Medal is then in your app menu and updates itself, so you can delete the AppImage. It needs `curl` and `unzip`, which
 most distros have, and `ffmpeg` for the clip editor.
 
+Installing gpu-screen-recorder from Flathub yourself? Install it system-wide, or it can't record your screen on most GPUs:
+`flatpak install --system https://dl.flathub.org/repo/appstream/com.dec05eba.gpu_screen_recorder.flatpakref`.
+
 ### install.sh
 
 ```sh
