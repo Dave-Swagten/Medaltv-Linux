@@ -23,6 +23,11 @@
 const HOOK = "__medalLinuxRecorder";
 const SCREEN_RECORDING = "1b7CpvXVSuB"; // Medal's "Screen Recording" game category
 const GSR_FLATPAK = "com.dec05eba.gpu_screen_recorder";
+// The Flatpak runs this on the host to record a monitor (all but NVIDIA on X11), by this very path: installed for one
+// user only (flatpak install --user), it isn't there and the recorder quits
+const GSR_KMS_PROXY = `/var/lib/flatpak/app/${GSR_FLATPAK}/current/active/files/bin/kms-server-proxy`;
+// (by its link, which also adds Flathub when the system only has it for the user)
+const GSR_SYSTEM_INSTALL = `flatpak install --system https://dl.flathub.org/repo/appstream/${GSR_FLATPAK}.flatpakref`;
 const APP_ID = "medal"; // the desktop's name for Medal (medal.desktop), under which it keeps the shortcuts
 
 // Edits to Medal's recorder class (RecorderHandler2 in main.min.js). All or nothing: with only some of them, Medal
@@ -1490,7 +1495,8 @@ function install() {
         // (made when the app first runs, so one just installed is asked for)
         // --die-with-parent: otherwise the recorder goes on in its sandbox when `flatpak run` is killed
         if (onPath("flatpak") && (fs.existsSync(flatpakDir) || flatpakInstalled()))
-            return { cmd: "flatpak", pre: ["run", "--die-with-parent", "--command=gpu-screen-recorder", GSR_FLATPAK], socketDir: path.join(flatpakDir, "cache") };
+            // (the system-wide one if there's a user's too, which `flatpak run` prefers: its KMS server is the one used)
+            return { cmd: "flatpak", pre: ["run", ...(fs.existsSync(GSR_KMS_PROXY) ? ["--system"] : []), "--die-with-parent", "--command=gpu-screen-recorder", GSR_FLATPAK], socketDir: path.join(flatpakDir, "cache") };
         return null;
     }
     const gsrQuery = flag => new Promise(resolve => {
@@ -1568,6 +1574,7 @@ function install() {
         const out = d => String(d).trim().split("\n").forEach(l => {
             if (!l) return;
             log("gsr:", l);
+            if (how.cmd === "flatpak" && /kms server died or never started/.test(l)) kmsFailed();
             if (windowGame && /previous state: "streaming", new state: "paused"/.test(l)) windowPaused(child, windowGame);
         });
         child.stdout.on("data", out);
@@ -1582,9 +1589,11 @@ function install() {
             if (windowGame && code !== 0 && Date.now() - startedAt < 60000 && game?.sessionId === windowGame.sessionId) {
                 windowDeclined = windowGame.sessionId;
                 warn(`no window picked for ${windowGame.categoryName}; recording the monitor until it ends`);
-            } else warn(`gpu-screen-recorder stopped (${signal ?? code}); restarting in 5 s`);
-            recorderStopped();
-            setTimeout(() => {
+            } else if (!needsSystemInstall()) warn(`gpu-screen-recorder stopped (${signal ?? code}); restarting in 5 s`);
+            if (!needsSystemInstall()) recorderStopped();
+            setTimeout(function restart() {
+                // it can't work until it's installed system-wide: started again once it is
+                if (!gsr && recording() && needsSystemInstall()) return void setTimeout(restart, 5000);
                 // the game's window closed with the game: game detection goes back to the monitor (asking for a
                 // window that's gone would open the dialog)
                 if (windowGame && game?.sessionId === windowGame.sessionId && !runningGames(scanProcs()).some(g => g.key === windowGame.key)) return;
@@ -1723,6 +1732,18 @@ function install() {
         problemNotice("Clips will be black", "Medal was started in a way that stops it from recording your screen. Quit Medal from the tray and start it again from your app menu.");
     }
 
+    // The Flatpak couldn't start its KMS server, as it's installed for this user only (GSR_KMS_PROXY): say so once
+    let kmsHasFailed = false;
+    const needsSystemInstall = () => kmsHasFailed && !fs.existsSync(GSR_KMS_PROXY);
+    const systemInstallText = `gpu-screen-recorder has to be installed for the whole system to record your screen. Run this in a terminal: ${GSR_SYSTEM_INSTALL}`;
+    function kmsFailed() {
+        const known = kmsHasFailed;
+        kmsHasFailed = true;
+        if (known || !needsSystemInstall()) return;
+        warn(`can't record: the gpu-screen-recorder Flatpak is installed for this user only. Run: ${GSR_SYSTEM_INSTALL}`);
+        problemNotice("Medal can't record yet", systemInstallText);
+    }
+
     /** Resolves when the recorder that was stopped last has exited */
     let stopping = null;
     function stopGsr() {
@@ -1837,6 +1858,7 @@ function install() {
     /** The hotkey's sound already played, so say the clip wasn't saved, and why if another recorder is in the way */
     function clipFailed(e) {
         warn("clip failed:", e.message);
+        if (!gsr && needsSystemInstall()) return problemNotice("Clip not saved", systemInstallText);
         const others = findOtherRecorders();
         if (others.length) warn("other recorders:", JSON.stringify(others));
         problemNotice("Clip not saved", others.length ? otherRecordersText(others) : `Medal's recorder isn't working right now (${e.message}).`);
