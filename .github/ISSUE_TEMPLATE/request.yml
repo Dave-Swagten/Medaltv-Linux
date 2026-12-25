@@ -1,0 +1,16 @@
+name: Idea
+description: Suggest something for Medal on Linux, or a game or distro that should work
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What should it do?
+      description: Describe it as you'd use it. For a game that isn't found, add how you start it
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why?
+      description: What's annoying or missing now

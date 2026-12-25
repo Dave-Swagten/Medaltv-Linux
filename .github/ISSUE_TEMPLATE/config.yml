@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: MedalMod's settings, themes or built-in plugins
+    url: https://github.com/Dave-Swagten/MedalMod/issues/new/choose
+    about: Problems with the MedalMod pages in Medal's settings, also on Linux
+  - name: A plugin from the store
+    url: https://github.com/Dave-Swagten/MedalMod-Plugins/issues/new/choose
+    about: Bugs in plugins you installed from the Browse tab, and ideas for new ones
+  - name: Discord
+    url: https://discord.gg/mXCenfP9kk
+    about: Questions and help
