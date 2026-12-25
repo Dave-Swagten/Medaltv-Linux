@@ -104,6 +104,10 @@ class Filter(unittest.TestCase):
         self.assertTrue(any("libnss3" in p for p in found))
         self.assertFalse(any("Starting Medal" in p or "PATH" in p for p in found))
 
+    def test_problems_that_may_be_solved_come_last(self):
+        self.assertEqual(logs.problems([["[medal-linux] a failed"], ["[medal-linux] b failed  (9 times)", "[medal-linux] a failed"]]),
+                         ["a failed  (2 times)", "b failed  (9 times)  [last run only]"])
+
     def test_a_long_run_keeps_its_start_and_end(self):
         lines = logs.shorten([f"line {i}" for i in range(5000)])
         self.assertLess(len(lines), 500)

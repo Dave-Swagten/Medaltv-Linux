@@ -126,10 +126,11 @@ CRASH = re.compile(r"^\[\d+:\d+/[\d.]+:(ERROR|FATAL):(?!CONSOLE)|error while loa
                    r"|version `\w+_[\d.]+' not found|segmentation fault|core dumped|trace/breakpoint trap|illegal instruction"
                    r"|A JavaScript error occurred in the main process|^Uncaught |^(libva|MESA|amdgpu|NVRM|vulkan)\b", re.I)
 PROBLEM = re.compile(r"\b(errors?|fail(ed|s|ure)?|(could|did|can|is|are|was|does)(n't| not)|can't|cannot|unable|warning|stopped \(|no window picked"
-                     r"|denied|crash(ed)?|fatal|uncaught|threw|had no effect|Medal changed|no desktop keyring|segmentation fault)\b|stopped \(", re.I)
+                     r"|denied|crash(ed)?|fatal|uncaught|threw|had no effect|Medal changed|segmentation fault)\b|stopped \(", re.I)
 # (said on every start or about a game, not a problem)
 NOT_PROBLEM = re.compile(r"is not on your PATH|didn't open; asking|isn't .*; picking again|no Medal game found|^\[(ERROR|FATAL):")
 TIMES = re.compile(r"  \((\d+) times\)$")
+LAST_ONLY = "  [last run only]"
 RUN_START, RUN_END, LINE = 150, 250, 600
 
 
@@ -175,16 +176,19 @@ def shorten(lines):
 
 
 def problems(runs):
-    """The lines of these runs that say something went wrong, most frequent first"""
-    count = {}
-    for line in (line for run in runs for line in run):
+    """The lines of these runs (this one first) that say something went wrong: this run's first, then the most frequent"""
+    count, now = {}, set()
+    for i, line in ((i, line) for i, run in enumerate(runs) for line in run):
         n = TIMES.search(line)
         line = TIMES.sub("", line)
         if line[:1].isspace() or not PROBLEM.search(line) or NOT_PROBLEM.search(line):
             continue
         line = line.replace("[medal-linux] ", "", 1)
         count[line] = count.get(line, 0) + (int(n[1]) if n else 1)
-    return [times(line, n) for line, n in sorted(count.items(), key=lambda c: -c[1])[:15]]
+        if i == 0:
+            now.add(line)
+    # (one from the run before may be solved already)
+    return [times(line, n) + ("" if line in now else LAST_ONLY) for line, n in sorted(count.items(), key=lambda c: (c[0] not in now, -c[1]))[:15]]
 
 
 def saved_runs(data, current=None):
