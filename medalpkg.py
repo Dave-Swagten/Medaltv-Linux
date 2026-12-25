@@ -1,6 +1,8 @@
 """Helpers for Medal's Velopack packages, used by install.sh.
 
   medalpkg.py newest < releases.json    prints "<version> <file name> <sha256>" of the newest full package
+  medalpkg.py pick <approved.json> <installed version> <skipped version> <hold|newest> < releases.json
+                                        prints the same of the package to install, or "keep" (see pick)
   medalpkg.py electron <package>        prints the Electron version Medal is built on
   medalpkg.py resources <package> <dir> extracts lib/app/resources/ into <dir>
   medalpkg.py clipsound <file>          saves Medal's clip sound, from its Windows recorder, as <file>
@@ -34,6 +36,43 @@ def newest_full(feed):
     if not full:
         raise ValueError("the feed lists no full packages")
     return max(full, key=lambda a: version_key(a["Version"]))
+
+
+VERSION = re.compile(r"\d+\.\d+\.\d+(-[\w.]+)?")
+
+
+def is_version(v):
+    return isinstance(v, str) and bool(VERSION.fullmatch(v))
+
+
+def read_approval(path):
+    """approved.json, which Medal versions passed our checks (.github/workflows/medal-update.yml), or None when it
+    couldn't be downloaded or isn't one"""
+    try:
+        with open(path, encoding="utf-8") as f:
+            a = json.load(f)
+    except (OSError, ValueError):
+        return None
+    ok = isinstance(a, dict) and is_version(a.get("approved")) and isinstance(a.get("blocked"), list)
+    return a if ok else None
+
+
+def pick(feed, approval, installed="", skip="", newest=False):
+    """The package of the Medal version to install: the approved one (or the newest, for those who opted out), when
+    it's newer than the installed one, or that one is blocked. `skip` is the version the user rolled back from.
+    Without an approval the installed version stays; a new install then gets the newest.
+    None: the installed version stays, but the feed doesn't have it anymore."""
+    blocked = approval["blocked"] if approval else []
+    full = {a["Version"]: a for a in feed["Assets"] if a.get("Type") == "Full"}
+    allowed = {v: a for v, a in full.items() if v not in blocked}
+    best = newest_full({"Assets": list(allowed.values())})
+    target = best if newest else allowed.get(approval["approved"]) if approval else None
+    if not is_version(installed):
+        return target or best
+    if target and target["Version"] != skip and (
+            installed in blocked or version_key(target["Version"]) > version_key(installed)):
+        return target
+    return full.get(installed)
 
 
 ZSTANDARD = 93  # a zip's compression method number for Zstandard
@@ -185,6 +224,10 @@ if __name__ == "__main__":
     if cmd == "newest":
         a = newest_full(json.load(sys.stdin))
         print(a["Version"], a["FileName"], a["SHA256"].lower())
+    elif cmd == "pick":
+        path, installed, skip, mode = sys.argv[2:6]
+        a = pick(json.load(sys.stdin), read_approval(path), installed, skip, mode == "newest")
+        print(f"{a['Version']} {a['FileName']} {a['SHA256'].lower()}" if a else "keep")
     elif cmd == "electron":
         # Electron's own "version" file, which Medal's package keeps
         print(read_member(open_package(sys.argv[2]), "lib/app/version").decode().strip())
