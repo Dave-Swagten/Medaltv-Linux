@@ -10,6 +10,7 @@
 <p align="center">
   <a href="https://github.com/Dave-Swagten/medaltv-linux/releases/latest"><img src="https://img.shields.io/github/v/release/Dave-Swagten/medaltv-linux?style=flat-square&labelColor=14160f&color=b8e63c&label=release" alt="Latest release"></a>
   <a href="https://github.com/Dave-Swagten/medaltv-linux/actions/workflows/test.yml"><img src="https://img.shields.io/github/actions/workflow/status/Dave-Swagten/medaltv-linux/test.yml?branch=main&style=flat-square&labelColor=14160f&color=b8e63c&label=tests" alt="Tests"></a>
+  <a href="https://github.com/Dave-Swagten/Medaltv-Linux/releases"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FDave-Swagten%2FMedaltv-Linux%2Fbadges%2Factive-installs.json&style=flat-square" alt="Active installs"></a>
   <a href="https://github.com/Dave-Swagten/medaltv-linux/stargazers"><img src="https://img.shields.io/github/stars/Dave-Swagten/medaltv-linux?style=flat-square&labelColor=14160f&color=b8e63c&logo=github&logoColor=white" alt="Stars"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-b8e63c?style=flat-square&labelColor=14160f" alt="License: GPL-3.0"></a>
   <img src="https://img.shields.io/badge/Wayland%20%26%20X11-supported-b8e63c?style=flat-square&labelColor=14160f&logo=linux&logoColor=white" alt="Wayland and X11">
