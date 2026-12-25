@@ -21,6 +21,7 @@
   <a href="#-recording-clips">Recording clips</a> &nbsp;•&nbsp;
   <a href="#-updates">Updates</a> &nbsp;•&nbsp;
   <a href="#-help">Help</a> &nbsp;•&nbsp;
+  <a href="https://dave-swagten.github.io/MedalMod/linux/"><b>Docs</b></a> &nbsp;•&nbsp;
   <a href="https://github.com/Dave-Swagten/MedalMod">MedalMod</a> &nbsp;•&nbsp;
   <a href="https://discord.gg/mXCenfP9kk">Discord</a>
 </p>
@@ -73,6 +74,8 @@
 > your own risk. A Medal update can break it; please report that here, not to Medal's support.
 
 ## 📦 Install
+
+Prefer a step-by-step guide? See [Medal on Linux](https://dave-swagten.github.io/MedalMod/linux/) in the docs.
 
 ### AppImage (easiest)
 
@@ -145,7 +148,7 @@ are found by themselves. Is yours missing? Start it, then use **Add a running pr
 
 Clips stay on your PC until you upload them: Uploads is set to **Never** the first time.
 
-**[All recording settings, how games are found, and clips from OBS and other recorders →](docs/recording.md)**
+**[Recording guide →](https://dave-swagten.github.io/MedalMod/linux/recording/)** &nbsp;•&nbsp; **[Every recording setting →](docs/recording.md)** &nbsp;•&nbsp; **[Clips from OBS and other recorders →](https://dave-swagten.github.io/MedalMod/linux/other-recorders/)**
 
 ### Hyprland
 
@@ -186,7 +189,10 @@ This works for both the AppImage and `install.sh`. Your Medal data (`~/.config/M
 
 ## 💬 Help
 
-Something not working? Use **Share logs** in Medal, under Settings › MedalMod › Overview (or Help & Support, without
+Something not working? Try [Troubleshooting](https://dave-swagten.github.io/MedalMod/linux/troubleshooting/) first: it covers Medal not opening, nothing being recorded and
+hotkeys that do nothing.
+
+Still stuck? Use **Share logs** in Medal, under Settings › MedalMod › Overview (or Help & Support, without
 MedalMod), or run `medaltv --logs` if Medal doesn't open. It makes one file with your system, the problems it found and
 what the last two runs said. Names, accounts, addresses and window titles are taken out, and nothing is sent by itself.
 Read it through, then post it in #help on the **[MedalMod Discord](https://discord.gg/mXCenfP9kk)**.
