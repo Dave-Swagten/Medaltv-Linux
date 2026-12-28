@@ -20,6 +20,8 @@
 // gpu-screen-recorder is the one on PATH, or else the Flathub app (install.sh installs one of them).
 // NO_RECORDER=1 (Medal's own switch) turns all this off.
 
+const overlay = require("./overlay.js");
+
 const HOOK = "__medalLinuxRecorder";
 const SCREEN_RECORDING = "1b7CpvXVSuB"; // Medal's "Screen Recording" game category
 const GSR_FLATPAK = "com.dec05eba.gpu_screen_recorder";
@@ -697,7 +699,7 @@ function heldModifiers(input) {
 const CODECS = { H264: "h264", H265: "hevc", HEVC: "hevc", AV1: "av1" };
 
 /** gpu-screen-recorder replay-mode arguments for Medal's recording settings and the gpu-screen-recorder options */
-function gsrArgs(settings, options, { outputDir, ipcSocket, monitors: list = [], audio = null, gameWindow = null }) {
+function gsrArgs(settings, options, { outputDir, ipcSocket, monitors: list = [], audio = null, gameWindow = null, plugin = null }) {
     const o = gsrOptions(options);
     const fps = Number(settings.TargetFPS) > 0 ? Math.round(Number(settings.TargetFPS)) : 60;
     const mbps = Number(settings.Bitrate) > 0 ? Number(settings.Bitrate) : 10; // Medal's Bitrate is in Mbps
@@ -731,6 +733,7 @@ function gsrArgs(settings, options, { outputDir, ipcSocket, monitors: list = [],
         "-cursor", settings.ShowCursor === false ? "no" : "yes",
         "-v", "no",
         "-fallback-cpu-encoding", "yes",
+        ...(plugin ? ["-p", plugin] : []),
         "-ipc", ipcSocket,
         "-o", outputDir,
     ];
@@ -801,6 +804,8 @@ const SEARCH_ROWS = [
     ["Audio", "linux-audio-input", "Microphone", "The microphone recorded in your clips", ["mic", "input", "voice"]],
     ["Audio", "linux-audio-separate-tracks", "Separate Audio Tracks", "Your microphone and what you hear on tracks of their own",
         ["tracks", "multitrack", "mute microphone"]],
+    ["Input overlay", "linux-overlay-enabled", "Input overlay", "Show your keyboard, mouse or DualSense controller inputs in your clips",
+        ["keyboard overlay", "controller overlay", "dualsense overlay", "mouse overlay", "keystrokes", "show keys", "show input", "input overlay", "overlay"]],
 ];
 const searchEntries = () => SEARCH_ROWS.map(([section, anchorId, label, description, keywords]) => ({
     id: `${RECORDING_PATH}#${anchorId}`, path: RECORDING_PATH, anchorId, kind: "row", parentLabels: [RECORDING_LABEL, section],
@@ -1016,7 +1021,39 @@ function audioPage(code) {
             "Also saves what you hear and your microphone on tracks of their own, so you can mute or turn down either one in Medal's editor. Players play the mixed track.",
             x(Handler, `{children:${x(Switch, `{checked:o.values.separateTracks,onCheckedChange:v=>change("separateTracks",v)}`)}}`))
         + `]})};`;
-    return component + code.replace(end, `,(0,${J}.jsx)(__medalLinuxAudio,{})]});export{`);
+    // Input overlay: keyboard/mouse/DualSense artwork baked into clips by the recorder, settings from recorder.json
+    const pickOverlay = (id, title, desc, key, list, numeric = false) => setting(id, title, desc,
+        x(Handler, `{children:d=>(0,${J}.jsxs)(${Select},{value:String(o.values.${key}),onValueChange:v=>change("${key}",${numeric ? "Number(v)" : "v"}),children:[`
+            + x(Trigger, `{"aria-labelledby":d,className:"w-56",children:${x(Value, `{children:(o.${list}.find(c=>String(c.value)===String(o.values.${key}))||{label:String(o.values.${key})}).label}`)}}`)
+            + `,${x(Content, `{children:o.${list}.map(c=>${x(Item, "{value:String(c.value),children:c.label},c.value")})}`)}]})}`));
+    const posRow = setting("linux-overlay-position", "Position", "Which corner of your clips the overlay is in.",
+        x(Handler, `{children:(0,${J}.jsx)("div",{className:"grid grid-cols-2 gap-1.5",role:"group","aria-label":"Overlay position",children:o.positions.map(p=>`
+            + `(0,${J}.jsx)("button",{type:"button",onClick:()=>change("position",p.value),"aria-pressed":o.values.position===p.value,title:p.label,`
+            + `className:"h-9 w-20 rounded-md border text-xs "+(o.values.position===p.value?"border-success-500 bg-success-500/20 text-foreground-0":"border-stroke-0/16 text-foreground-300 hover:border-stroke-0/32"),children:p.label},p.value))})}`));
+    const previewBox = x('"div"', `{className:"flex flex-col gap-2 rounded-lg bg-neutral-0/4 p-4",children:[`
+        + x('"span"', '{className:"text-sm font-medium text-foreground-0",children:"Preview"}')
+        + `,o.previews&&o.previews[o.values.layout]&&${x('"img"', '{src:o.previews[o.values.layout],alt:"",className:"max-h-32 w-auto self-start rounded-md",style:{maxWidth:"100%"}}')}`
+        + `,${x('"span"', '{className:"text-xs text-foreground-300",children:"The overlay is drawn into clips while Medal records."}')}]}`);
+    const noticeBox = (message, detail) => x('"div"', `{className:"flex flex-col gap-1 rounded-lg bg-danger-500/10 p-4 text-sm text-danger-300",children:[`
+        + x('"span"', `{className:"font-medium",children:${message}}`)
+        + (detail ? x('"span"', `{className:"whitespace-pre-wrap text-xs text-foreground-300",children:${detail}}`) : "")
+        + `]}`);
+    const notices = [
+        `!o.pluginAvailable&&${noticeBox(JSON.stringify("The overlay plugin isn't installed. Run install.sh again."), null)}`,
+        `o.permission&&!o.permission.ok&&${noticeBox("o.permission.message", "o.permission.manual")}`,
+        `o.error&&${noticeBox('"Overlay error: "+o.error', null)}`,
+    ];
+    const overlayComponent = `var __medalLinuxOverlay=()=>{const[o,setO]=${R}.useState(null);${loadOptions(R, "linuxOverlayOptions", "medal-linux-overlay")}`
+        + `if(!o)return null;const change=(k,v)=>{setO({...o,values:{...o.values,[k]:v}});MedalIPC.sendRecorderWSRequest("linuxSetOverlayOption",{key:k,value:v}).then(r=>r&&setO(r))};`
+        + `return(0,${J}.jsxs)(${Section},{id:"linux-overlay",header:${x(Header, '{children:"Input overlay"}')},children:[`
+        + setting("linux-overlay-enabled", "Input overlay", "Show your keyboard, mouse or DualSense controller inputs in your clips.",
+            x(Handler, `{children:${x(Switch, '{checked:o.values.enabled,onCheckedChange:v=>change("enabled",v)}')}}`)) + ","
+        + pickOverlay("linux-overlay-layout", "Layout", "Which keys or controller the overlay shows.", "layout", "layouts") + ","
+        + posRow + ","
+        + pickOverlay("linux-overlay-size", "Size", "The overlay's height, as a percentage of your video's height.", "heightPercent", "sizes", true) + ","
+        + previewBox + "," + notices.join(",")
+        + `]})};`;
+    return component + overlayComponent + code.replace(end, `,(0,${J}.jsx)(__medalLinuxAudio,{}),(0,${J}.jsx)(__medalLinuxOverlay,{})]});export{`);
 }
 
 /**
@@ -1476,6 +1513,14 @@ function install() {
         fs.writeFileSync(optionsFile, JSON.stringify(options, null, 4) + "\n");
     };
     let fields = GSR_FIELDS, screens = [], devices = null;
+    // Input overlay (keyboard/mouse/DualSense): settings here, input read in Medal's main process, baked in by the
+    // gpu-screen-recorder plugin; see overlay.js and overlay-plugin.c
+    const overlayDir = path.join(path.dirname(optionsFile), "overlay");
+    const overlayPlugin = path.join(__dirname, "overlay-plugin.so");
+    const overlayAsar = process.env.MEDALTV_OVERLAY_ASAR || path.join(__dirname, "..", "_app.asar");
+    const overlayController = overlay.createOverlay({ BrowserWindow, app, dir: overlayDir, pluginPath: overlayPlugin, asarPath: overlayAsar, log, warn });
+    overlayController.setOptions(options);
+    let warnedOverlayPlugin = false, overlayPluginFailed = false;
     const wayland = process.env.XDG_SESSION_TYPE === "wayland" || !!process.env.WAYLAND_DISPLAY;
     // Only record the game (Wayland): the game's window through the desktop's screen-sharing portal, one restore token
     // per game, so the desktop asks for each game's window once
@@ -1576,11 +1621,23 @@ function install() {
                 return stopGsr();
             }
         }
-        const args = [...how.pre, ...gsrArgs(medal, options, { outputDir, ipcSocket: socket, monitors: screens, audio: devices, gameWindow })];
-        if (gsr && gsrRunning === args.join("\0")) return;
+        const overlayConf = overlay.overlayOptions(options);
+        const pluginOn = overlayConf.enabled && !overlayPluginFailed && overlayController.pluginAvailable();
+        if (overlayConf.enabled && !pluginOn && !warnedOverlayPlugin) {
+            warnedOverlayPlugin = true;
+            warn(`recording overlay: ${path.basename(overlayPlugin)} is missing; run install.sh again to build it`);
+        }
+        const gsrPre = [...how.pre];
+        if (pluginOn && how.cmd === "flatpak") gsrPre.splice(1, 0, `--env=MEDALTV_OVERLAY_DIR=${overlayDir}`);
+        const args = [...gsrPre, ...gsrArgs(medal, options, { outputDir, ipcSocket: socket, monitors: screens, audio: devices, gameWindow, plugin: pluginOn ? overlayPlugin : null })];
+        if (gsr && gsrRunning === args.join("\0")) {
+            if (pluginOn) overlayController.start(); else overlayController.stop();
+            return;
+        }
         stopGsr();
         // the one before still has the control socket: started now, the new one can't listen on it and quits
         if (stopping) return void stopping.then(() => { if (!gsr && !stopping) startGsr(); });
+        if (pluginOn) overlayController.start(); else overlayController.stop();
         gsrRunning = args.join("\0");
         gsrTracks = audioTracks(audioOptions(options, devices)).length;
         ipcSocket = socket;
@@ -1590,14 +1647,17 @@ function install() {
         // (Flatpak's sandbox then dies with it: --die-with-parent.)
         const withParent = onPath("setpriv") ? ["setpriv", "--pdeathsig", "INT", "--"] : [];
         const [cmd, ...cmdArgs] = [...withParent, how.cmd, ...args];
-        const child = spawn(cmd, cmdArgs, { stdio: ["ignore", "pipe", "pipe"] });
+        const usedPlugin = pluginOn;
+        const child = spawn(cmd, cmdArgs, { stdio: ["ignore", "pipe", "pipe"], env: pluginOn ? { ...process.env, MEDALTV_OVERLAY_DIR: overlayDir } : process.env });
         const startedAt = Date.now();
         gsr = child;
+        let pluginLoadFailed = false;
         if (windowGame) watchGameWindow(child, windowGame, gameWindow, startedAt);
         const out = d => String(d).trim().split("\n").forEach(l => {
             if (!l) return;
             log("gsr:", l);
             if (how.cmd === "flatpak" && /kms server died or never started/.test(l)) kmsFailed();
+            if (usedPlugin && /failed to load plugin|plugin.*fail|overlay plugin/i.test(l)) pluginLoadFailed = true;
             if (windowGame && /previous state: "streaming", new state: "paused"/.test(l)) windowPaused(child, windowGame);
         });
         child.stdout.on("data", out);
@@ -1607,6 +1667,11 @@ function install() {
             if (gsr !== child) return;
             gsr = null;
             if (code === null && signal === null) return; // never started (the error above)
+            if (usedPlugin && code !== 0 && pluginLoadFailed && !overlayPluginFailed) {
+                overlayPluginFailed = true;
+                overlayController.stop();
+                warn("gpu-screen-recorder couldn't load Medal's overlay plugin; recording without the overlay");
+            }
             // the game's window, gone within moments: its share dialog was closed (or the desktop has no portal).
             // Starting again would ask again and again, so the monitor for the rest of this game.
             if (windowGame && code !== 0 && Date.now() - startedAt < 60000 && game?.sessionId === windowGame.sessionId) {
@@ -1770,6 +1835,7 @@ function install() {
     /** Resolves when the recorder that was stopped last has exited */
     let stopping = null;
     function stopGsr() {
+        overlayController.stop();
         const child = gsr;
         gsr = null;
         gsrRunning = "";
@@ -2169,6 +2235,22 @@ function install() {
         startGsr();
         return { ...(devices ?? audioDevices("")), values: audioOptions(options, devices) };
     }
+    // the Input overlay section's settings, saved in recorder.json and rendered by overlay.js
+    async function overlaySettingsResponse() {
+        overlayController.setOptions(options);
+        return overlay.overlaySettings(overlayController);
+    }
+    async function setOverlayOption({ key, value } = {}) {
+        const update = overlay.overlaySetting(key, value);
+        if (!update) return null;
+        if (key === "enabled" && value === true) overlayPluginFailed = false;
+        saveOptions({ ...options, ...update });
+        overlayController.setOptions(options);
+        if (key === "enabled" && !options.overlayEnabled) overlayController.disable();
+        log(`overlay: ${key}=${JSON.stringify(value)}`);
+        startGsr();
+        return overlaySettingsResponse();
+    }
     const optionValues = () => ({ ...gsrOptions(options, fields), recordDesktop: recordDesktop(), gameOnly: gameOnly(), gameOnlyAvailable: wayland,
         playing: game?.categoryName ?? null, playingIcon: game ? gameIcon(game.categoryId) : null,
         gameWindow: pickedWindow && game && pickedWindow.sessionId === game.sessionId ? { game: pickedWindow.game, title: pickedWindow.title } : null });
@@ -2511,6 +2593,8 @@ function install() {
             case "linuxSetRecorderOption": return setRecorderOption(params);
             case "linuxAudioOptions": return audioSettings();
             case "linuxSetAudioOption": return setAudioOption(params);
+            case "linuxOverlayOptions": return overlaySettingsResponse();
+            case "linuxSetOverlayOption": return setOverlayOption(params);
             case "linuxGameDetection": return detectionState();
             case "linuxRunningPrograms": return runningPrograms();
             case "linuxAddGameProgram": return addGameProgram(params);
@@ -2568,11 +2652,14 @@ function install() {
     }
 
     globalThis[HOOK] = { start: connect };
-    app.on("will-quit", stopGsr);
+    app.on("will-quit", () => { stopGsr(); overlayController.destroy(); });
 }
 
 module.exports = {
     HOOK, PATCHES, kdeRestoreWindows, similarTitle, recorderModesPage, importAlias, exportNames, windowQuestionDialog, hideIds, barePage, recordingPage, RECORDING_PAGES, searchResults, searchList, searchEntries, SEARCH_ROWS, recorderGamesPage, programName, flatpakApp, programWords, programGames, pickablePrograms, robloxPlace, robloxPlayerLog, macApp, KNOWN_GAMES, winePath, gameFolderNames, sameGame, wineGames, libraryTitles, libraryInstalls, bottlesPrograms, WINE_HELPERS, monitorField, MOVED_REDIRECT, QUALITY_PRESETS, clipSizes, editorBitrates, recorderMonitorPage, loadOptions, DESKTOP_OFF_NOTE, statusMenu, otherRecorders, startedRecorders, otherRecordersText, exposeGameLookup, robloxSubgame, vdfValues, steamAppId, UI_PATCHES, GSR_FIELDS, patchRecorder, qualityPage, applySettings, hotkeys, clipLength, accelerator,
     keyName, heldModifiers, gsrOptions, gsrArgs, audioDevices, audioOptions, audioTracks, titleTracksArgs, rebuildHeaderArgs, rebuiltAvcc, headerMismatch, mp4Avcc, avccSets, packetSets, TRACK_TITLES, audioPage, monitors, activeDisplays, captureTarget, medalResolution, medalDefaults,
     medalCodecs, install,
+    overlayOptions: overlay.overlayOptions, overlaySetting: overlay.overlaySetting, overlayPressed: overlay.overlayPressed,
+    extractOverlaySvgs: overlay.extractOverlaySvgs, OVERLAY_LAYOUTS: overlay.OVERLAY_LAYOUTS, OVERLAY_POSITIONS: overlay.OVERLAY_POSITIONS,
+    OVERLAY_SIZES: overlay.OVERLAY_SIZES, overlay,
 };

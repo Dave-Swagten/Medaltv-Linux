@@ -105,6 +105,24 @@ play, then what you hear and your microphone on their own. Medal's player and ed
 Microphone, to mute or turn down either one. The tracks are titled with `ffmpeg` after each clip is saved, without
 encoding them again.
 
+### Input overlay
+
+**Input overlay** (under Audio on Linux Recording) shows what you press in your clips: the keyboard, mouse, or a
+DualSense controller, drawn over the recording before it is encoded. Turn it on and pick:
+
+- **Layout**: QWERTY (Truncated), QWERTY (Full), Arrow Keys, AZERTY (Truncated), or DualSense. Medal's own overlay
+  artwork is used, taken from Medal's app files at runtime.
+- **Position**: Top left, Top right, Bottom left (the default) or Bottom right.
+- **Size**: Small (15%), Medium (25%, the default) or Large (35%) of the video's height.
+
+It reads keyboard, mouse and controller input from `/dev/input/event*` in Medal's main process. Those devices are
+usually readable only by root and the `input` group, so the installer (or the first setup) offers to add a udev rule
+that grants the active desktop user access (`SUBSYSTEM=="input", KERNEL=="event*", TAG+="uaccess"` in
+`/etc/udev/rules.d/60-medaltv-input.rules`), with adding your user to the `input` group as fallback. `--update` never
+prompts. If Medal still can't read input, Linux Recording › Input overlay shows a notice with the commands, or a
+manual note on NixOS and SteamOS (where `/etc` is managed differently or reset by updates). The overlay and its
+options are kept in `~/.config/medaltv-linux/recorder.json`.
+
 ### The top bar's recorder menu
 
 Click "Waiting for game" to pick the monitor (with previews), Record Desktop and the microphone right there, or to add
@@ -129,8 +147,8 @@ section.
 
 What the Linux recorder can't do is hidden, so it doesn't look like it works. Your saved settings for these are kept.
 
-- **Pages**: Screen Recording (its monitor picker is on Linux Recording), Video Overlays, Auto Clipping, Custom Game
-  Settings and Overlay
+- **Pages**: Screen Recording (its monitor picker is on Linux Recording), Medal's Windows Video Overlays page (the
+  Linux input overlay is on Linux Recording instead), Auto Clipping, Custom Game Settings and Overlay
 - **Hotkeys**: long recordings, bookmarks and screenshots, and Voice Clipping
 - **Top bar**: the Long Recording and Auto Clip buttons, and Windows' game and desktop capture picker
 - **Recorder settings**: game switching and Medal's own game detection options
