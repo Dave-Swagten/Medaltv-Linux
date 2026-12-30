@@ -47,6 +47,11 @@ test("the patches match Medal's code", { skip: !asar || !existsSync(asar) }, () 
     }
     const modes = r.UI_PATCHES["chunks/renderer-help-tooltip.js"][0];
     assert.ok(read("chunks/renderer-help-tooltip.js").replace(modes[1], modes[2]).includes("!1&&(0,"));
+    // Medal turns its new Quality page on for some accounts (a LaunchDarkly flag), which has no gpu-screen-recorder options
+    const settings = r.UI_PATCHES["renderer.min.js"].reduce((code, [, find, replace]) => typeof find === "function" ? find(code) : code.replace(find, replace), read("renderer.min.js"));
+    const flag = read("renderer.min.js").match(/([\w$]+)="quality-settings-v2"/)[1];
+    assert.ok(settings.includes(`${flag}="quality-settings-v2:off"`), "the Quality page with our options for everyone");
+    assert.ok(!settings.includes('"quality-settings-v2"'));
     const quality = r.qualityPage(read("chunks/renderer-Quality.js"));
     assert.ok(quality.includes("(__medalLinuxGsr,{})"));
     // gpu-screen-recorder's presets instead of Medal's, with Medal's resolution, FPS and bitrate fields

@@ -942,6 +942,9 @@ const UI_PATCHES = {
             "$1.filter(x=>x===$4.CLIP)$3"],
     ],
     "renderer.min.js": [
+        // Medal gives some accounts a new Quality page (a flag from its servers), without the parts qualityPage changes:
+        // no quality presets, encoder, color range or audio codec. A flag Medal's servers don't know stays off.
+        ["the Quality page with gpu-screen-recorder options for everyone", /([\w$]+=")quality-settings-v2"/, '$1quality-settings-v2:off"'],
         ["no Auto Clip in the top bar", /(=\(\{category:\w+,gameModeId:\w+,recorderMode:\w+\}\)=>\{)(const\[\w+,\w+\]=\(0,\w+\.useState\)\(!1\),\{value:\w+\}=\w+\(\w+\.ICYMIEnabled\))/,
             "$1return null;$2"],
         ["no Long Recording in the top bar", /(=\(\{category:\w+,recorderMode:\w+\}\)=>\{)(const\[\w+,\w+\]=\(0,\w+\.useState\)\(!1\),\{sessionHotkey:)/,
