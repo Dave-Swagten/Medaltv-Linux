@@ -72,8 +72,10 @@ test("the patches match Medal's code", { skip: !asar || !existsSync(asar) }, () 
     assert.ok(r.audioPage(read("chunks/renderer-Audio.js")).includes("(__medalLinuxAudio,{})"));
     const audioOut = r.audioPage(read("chunks/renderer-Audio.js"));
     assert.ok(audioOut.includes("(__medalLinuxOverlay,{})"));
+    assert.ok(audioOut.includes("(__medalLinuxCamera,{})"));
     assert.match(audioOut, /var __medalLinuxOverlay=.*linuxOverlayOptions/);
     assert.match(audioOut, /id:"linux-overlay-enabled".*"Input overlay"/);
+    assert.match(audioOut, /children:o\.notice\}\),\(0,\w+\.jsx\)\("span",\{className:"whitespace-pre-wrap/);
     // the Recording page: every patch of each file, in order, still leaves the parts it needs
     const all = file => r.UI_PATCHES[file].reduce((code, [, find, replace]) => typeof find === "function" ? find(code) : code.replace(find, replace), read(file));
     const hotkeys = all("chunks/renderer-CaptureHotkeys.js");

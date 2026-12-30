@@ -1,10 +1,10 @@
 /*
- * Medal's recording input overlay, as a gpu-screen-recorder plugin.
+ * Medal's recording overlay (input and camera), as a gpu-screen-recorder plugin.
  *
- * Medal's recorder (overlay.js) draws the keyboard/mouse/DualSense overlay artwork from Medal's own SVGs into a
- * compact RGBA picture and writes it, with a small header, to $MEDALTV_OVERLAY_DIR/frame. This plugin only places
- * that picture in a corner of the recorded video at the chosen height (a percentage of the video height) and
- * composites it before encoding, so clips include it.
+ * Medal's recorder draws the keyboard/mouse/DualSense artwork into $MEDALTV_OVERLAY_DIR/frame, and captures the
+ * selected V4L2 camera with ffmpeg into $MEDALTV_OVERLAY_DIR/camera as RGBA frames. This plugin places each picture
+ * in its chosen corner at the chosen percentage of the video height and composites them before encoding. The camera
+ * is drawn first, so the input overlay stays on top if they share a corner.
  *
  * It doesn't link against GL or gsr's headers: the plugin ABI is defined below and GL functions are loaded with
  * dlopen/dlsym, so it builds with just a C compiler and works with gpu-screen-recorder's EGL/GLES and GLX contexts.
@@ -159,19 +159,25 @@ typedef struct {
 } Gl;
 
 typedef struct {
-    bool ok;
+    char path[PATH_MAX];
     bool active;
     bool tex_loaded;
+    bool stat_valid;
     unsigned int tex_w, tex_h;
     uint32_t tex_gen;
     uint32_t corner;
     uint32_t height_percent;
-    GLuint program, vbo, vao, texture;
+    GLuint texture;
+    struct stat last_stat;
+} OverlayLayer;
+
+typedef struct {
+    bool ok;
+    GLuint program, vbo, vao;
     GLint uniform_tex;
     Gl gl;
-    char frame_path[PATH_MAX];
-    bool stat_valid;
-    struct stat last_stat;
+    OverlayLayer input;
+    OverlayLayer camera;
 } OverlayPlugin;
 
 static void *sym_in(Gl *g, const char *name) {
@@ -358,7 +364,6 @@ static bool init_gl_resources(OverlayPlugin *p, const gsr_plugin_init_params *pa
     p->gl.EnableVertexAttribArray(1);
     p->gl.VertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * (GLsizei)sizeof(GLfloat), (const void *)(2 * sizeof(GLfloat)));
     p->gl.BindVertexArray(0);
-    p->gl.GenTextures(1, &p->texture);
     if (p->gl.PixelStorei) p->gl.PixelStorei(GL_UNPACK_ALIGNMENT, 1);
     return true;
 }
@@ -381,13 +386,13 @@ static bool read_full(int fd, void *buf, size_t len) {
     return true;
 }
 
-static void load_frame(OverlayPlugin *p) {
-    p->active = false;
-    int fd = open(p->frame_path, O_RDONLY | O_CLOEXEC);
+static void load_frame(OverlayPlugin *p, OverlayLayer *layer, const char *magic) {
+    layer->active = false;
+    int fd = open(layer->path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) return;
     OverlayFrameHeader h;
     if (!read_full(fd, &h, sizeof(h))) { close(fd); return; }
-    if (memcmp(h.magic, "MLOV", 4) != 0 || h.version != 1 || !h.enabled || h.width == 0 || h.height == 0 ||
+    if (memcmp(h.magic, magic, 4) != 0 || h.version != 1 || !h.enabled || h.width == 0 || h.height == 0 ||
         h.width > 8192 || h.height > 8192 || h.corner > 3 || h.height_percent == 0 || h.height_percent > 100) {
         close(fd);
         return;
@@ -399,59 +404,63 @@ static void load_frame(OverlayPlugin *p) {
     if (!read_full(fd, data, bytes)) { free(data); close(fd); return; }
     close(fd);
 
-    GLuint tex = p->texture;
-    if (!tex) { p->gl.GenTextures(1, &tex); p->texture = tex; }
+    GLuint tex = layer->texture;
+    if (!tex) { p->gl.GenTextures(1, &tex); layer->texture = tex; }
     p->gl.BindTexture(GL_TEXTURE_2D, tex);
     p->gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     p->gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     p->gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     p->gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    if (p->tex_loaded && p->tex_w == h.width && p->tex_h == h.height && p->gl.TexSubImage2D && p->tex_gen == h.generation) {
+    if (layer->tex_loaded && layer->tex_w == h.width && layer->tex_h == h.height && p->gl.TexSubImage2D && layer->tex_gen == h.generation) {
         /* same picture; keep the uploaded texture */
-    } else if (p->tex_loaded && p->tex_w == h.width && p->tex_h == h.height && p->gl.TexSubImage2D) {
+    } else if (layer->tex_loaded && layer->tex_w == h.width && layer->tex_h == h.height && p->gl.TexSubImage2D) {
         p->gl.TexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, (GLsizei)h.width, (GLsizei)h.height, GL_RGBA, GL_UNSIGNED_BYTE, data);
     } else {
         p->gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, (GLsizei)h.width, (GLsizei)h.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
     }
     p->gl.BindTexture(GL_TEXTURE_2D, 0);
-    p->tex_w = h.width;
-    p->tex_h = h.height;
-    p->tex_gen = h.generation;
-    p->tex_loaded = true;
-    p->corner = h.corner;
-    p->height_percent = h.height_percent;
-    p->active = true;
+    layer->tex_w = h.width;
+    layer->tex_h = h.height;
+    layer->tex_gen = h.generation;
+    layer->tex_loaded = true;
+    layer->corner = h.corner;
+    layer->height_percent = h.height_percent;
+    layer->active = true;
     free(data);
 }
 
-static void draw(const gsr_plugin_draw_params *params, void *userdata) {
-    OverlayPlugin *p = userdata;
-    if (!p || !p->ok || !params || params->width == 0 || params->height == 0) return;
-
+static void refresh_layer(OverlayPlugin *p, OverlayLayer *layer, const char *magic) {
     struct stat st;
-    if (stat(p->frame_path, &st) == 0) {
-        if (!p->stat_valid || !same_stat(&st, &p->last_stat)) {
-            p->last_stat = st;
-            p->stat_valid = true;
-            load_frame(p);
+    if (stat(layer->path, &st) == 0) {
+        if (!layer->stat_valid || !same_stat(&st, &layer->last_stat)) {
+            layer->last_stat = st;
+            layer->stat_valid = true;
+            load_frame(p, layer, magic);
         }
     } else {
-        p->stat_valid = false;
-        p->active = false;
+        layer->stat_valid = false;
+        layer->active = false;
     }
-    if (!p->active || !p->tex_loaded || !p->tex_w || !p->tex_h || !p->program) return;
+}
+
+static bool layer_ready(const OverlayLayer *layer) {
+    return layer->active && layer->tex_loaded && layer->tex_w && layer->tex_h && layer->texture;
+}
+
+static void draw_layer(OverlayPlugin *p, OverlayLayer *layer, const gsr_plugin_draw_params *params) {
+    if (!layer_ready(layer) || !p->program) return;
 
     const double vw = (double)params->width, vh = (double)params->height;
-    double th = vh * ((double)p->height_percent / 100.0);
+    double th = vh * ((double)layer->height_percent / 100.0);
     if (th < 1.0) th = 1.0;
-    double tw = th * ((double)p->tex_w / (double)p->tex_h);
+    double tw = th * ((double)layer->tex_w / (double)layer->tex_h);
     const double maxw = vw * 0.96, maxh = vh * 0.96;
-    if (tw > maxw) { tw = maxw; th = tw * ((double)p->tex_h / (double)p->tex_w); }
-    if (th > maxh) { th = maxh; tw = th * ((double)p->tex_w / (double)p->tex_h); }
+    if (tw > maxw) { tw = maxw; th = tw * ((double)layer->tex_h / (double)layer->tex_w); }
+    if (th > maxh) { th = maxh; tw = th * ((double)layer->tex_w / (double)layer->tex_h); }
     double margin = vh * 0.03;
     if (margin < 8.0) margin = 8.0;
-    double x = (p->corner == 1 || p->corner == 3) ? vw - margin - tw : margin;
-    double y = (p->corner == 2 || p->corner == 3) ? vh - margin - th : margin;
+    double x = (layer->corner == 1 || layer->corner == 3) ? vw - margin - tw : margin;
+    double y = (layer->corner == 2 || layer->corner == 3) ? vh - margin - th : margin;
     if (x < 0.0) x = 0.0;
     if (y < 0.0) y = 0.0;
     if (x + tw > vw) x = vw - tw;
@@ -474,49 +483,69 @@ static void draw(const gsr_plugin_draw_params *params, void *userdata) {
     p->gl.BufferSubData(GL_ARRAY_BUFFER, 0, (GLsizeiptr)sizeof(verts), verts);
     p->gl.UseProgram(p->program);
     p->gl.ActiveTexture(GL_TEXTURE0);
-    p->gl.BindTexture(GL_TEXTURE_2D, p->texture);
+    p->gl.BindTexture(GL_TEXTURE_2D, layer->texture);
     p->gl.Uniform1i(p->uniform_tex, 0);
-    if (p->gl.Enable) p->gl.Enable(GL_BLEND);
-    if (p->gl.BlendFunc) p->gl.BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    if (p->gl.Disable) p->gl.Disable(GL_DEPTH_TEST);
     p->gl.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     p->gl.BindTexture(GL_TEXTURE_2D, 0);
     p->gl.BindVertexArray(0);
     p->gl.UseProgram(0);
 }
 
+static void draw(const gsr_plugin_draw_params *params, void *userdata) {
+    OverlayPlugin *p = userdata;
+    if (!p || !p->ok || !params || params->width == 0 || params->height == 0) return;
+
+    refresh_layer(p, &p->camera, "MLCV");
+    refresh_layer(p, &p->input, "MLOV");
+    if (!layer_ready(&p->camera) && !layer_ready(&p->input)) return;
+
+    if (p->gl.Enable) p->gl.Enable(GL_BLEND);
+    if (p->gl.BlendFunc) p->gl.BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    if (p->gl.Disable) p->gl.Disable(GL_DEPTH_TEST);
+    // camera first, input overlay on top when they share a corner
+    if (layer_ready(&p->camera)) draw_layer(p, &p->camera, params);
+    if (layer_ready(&p->input)) draw_layer(p, &p->input, params);
+}
+
+static bool layer_damaged(OverlayLayer *layer) {
+    struct stat st;
+    if (stat(layer->path, &st) == 0) {
+        if (!layer->stat_valid || !same_stat(&st, &layer->last_stat)) return true;
+        return false;
+    }
+    return layer->active;
+}
+
 static bool is_damaged(void *userdata) {
     OverlayPlugin *p = userdata;
     if (!p || !p->ok) return false;
-    struct stat st;
-    if (stat(p->frame_path, &st) == 0) {
-        if (!p->stat_valid || !same_stat(&st, &p->last_stat)) return true;
-        return false;
-    }
-    return p->active;
+    return layer_damaged(&p->camera) || layer_damaged(&p->input);
 }
 
 static void clear_damage(void *userdata) {
     (void)userdata;
 }
 
-static void set_frame_path(OverlayPlugin *p) {
-    const char *dir = getenv("MEDALTV_OVERLAY_DIR");
-    if (dir && dir[0]) {
-        snprintf(p->frame_path, sizeof(p->frame_path), "%s/frame", dir);
-        return;
+static void set_frame_paths(OverlayPlugin *p) {
+    char dir[PATH_MAX] = "";
+    const char *env_dir = getenv("MEDALTV_OVERLAY_DIR");
+    if (env_dir && env_dir[0]) {
+        snprintf(dir, sizeof(dir), "%s", env_dir);
+    } else {
+        const char *xdg = getenv("XDG_CONFIG_HOME");
+        const char *home = getenv("HOME");
+        if (xdg && xdg[0]) snprintf(dir, sizeof(dir), "%s/medaltv-linux/overlay", xdg);
+        else if (home && home[0]) snprintf(dir, sizeof(dir), "%s/.config/medaltv-linux/overlay", home);
+        else snprintf(dir, sizeof(dir), "/tmp");
     }
-    const char *xdg = getenv("XDG_CONFIG_HOME");
-    const char *home = getenv("HOME");
-    if (xdg && xdg[0]) snprintf(p->frame_path, sizeof(p->frame_path), "%s/medaltv-linux/overlay/frame", xdg);
-    else if (home && home[0]) snprintf(p->frame_path, sizeof(p->frame_path), "%s/.config/medaltv-linux/overlay/frame", home);
-    else snprintf(p->frame_path, sizeof(p->frame_path), "/tmp/medaltv-overlay-frame");
+    snprintf(p->input.path, sizeof(p->input.path), "%s/frame", dir);
+    snprintf(p->camera.path, sizeof(p->camera.path), "%s/camera", dir);
 }
 
 bool gsr_plugin_init(const gsr_plugin_init_params *params, gsr_plugin_init_return *ret) {
     OverlayPlugin *p = calloc(1, sizeof(*p));
     if (!p) return false;
-    set_frame_path(p);
+    set_frame_paths(p);
     p->ok = init_gl_resources(p, params);
     if (!p->ok) {
         /* Never stop gpu-screen-recorder from recording: if the overlay can't be drawn, just draw nothing. */
@@ -536,7 +565,8 @@ void gsr_plugin_deinit(void *userdata) {
     if (!p) return;
     if (p->ok) {
         if (p->program) p->gl.DeleteProgram(p->program);
-        if (p->texture) p->gl.DeleteTextures(1, &p->texture);
+        if (p->input.texture) p->gl.DeleteTextures(1, &p->input.texture);
+        if (p->camera.texture) p->gl.DeleteTextures(1, &p->camera.texture);
         if (p->vbo && p->gl.DeleteBuffers) p->gl.DeleteBuffers(1, &p->vbo);
         if (p->vao && p->gl.DeleteVertexArrays) p->gl.DeleteVertexArrays(1, &p->vao);
     }
