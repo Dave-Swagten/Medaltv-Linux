@@ -166,6 +166,13 @@ verify() { # file sha256 what: stops the install, and drops the file, when it do
     exit 1
 }
 
+# shortcut: one Medal running at a time; an update would swap its files while it runs. This comes before updating
+# itself: otherwise the new version would show (in the logs too) while the Medal in the tray is still the old build
+if pgrep -f "$DATA/app/medal" >/dev/null; then
+    log "Medal is running; quit it (also from the tray) to update."
+    exit 0
+fi
+
 if [ "$here" = "$DATA/installer" ] && [ ! -f "$DATA/no-self-update" ]; then self_update "$@"; fi
 
 # a version from before one of these files existed only took along the files it knew when it updated itself to this one;
@@ -182,12 +189,6 @@ for f in $FILES; do
         exit 1
     fi
 done
-
-# shortcut: one Medal running at a time; an update would swap its files while it runs
-if pgrep -f "$DATA/app/medal" >/dev/null; then
-    log "Medal is running; close it to update."
-    exit 0
-fi
 
 # --- gpu-screen-recorder, which Medal's recorder runs on Linux (recorder.js) ---
 GSR_FLATPAK=com.dec05eba.gpu_screen_recorder

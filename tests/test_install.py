@@ -26,7 +26,9 @@ url = next(a for a in args if a.startswith("https://"))
 path = os.path.join(os.environ["TEST_SITE"], urllib.parse.quote(url, safe=""))
 if not os.path.exists(path): sys.exit(22)
 with open(path, "rb") as src:
-    if "-o" in args:
+    # (-w asks where the link leads, which is what's served for it)
+    if "-w" in args: shutil.copyfileobj(src, sys.stdout.buffer)
+    elif "-o" in args:
         with open(args[args.index("-o") + 1], "wb") as out: shutil.copyfileobj(src, out)
     else: shutil.copyfileobj(src, sys.stdout.buffer)
 """
@@ -219,6 +221,38 @@ class Install(unittest.TestCase):
         self.update()
         self.assertIn("// changed", self.read("app/resources/app/portal.js"))
         self.assertEqual((self.medal(), self.medal("app.old")), (NEW, MID))
+
+    def test_waits_to_update_itself_while_medal_runs(self):
+        """Its version said the update was in, while Medal (in the tray) kept running the old build."""
+        self.feed(NEW)
+        self.approve(NEW)
+        self.run_it()
+        self.write(f"{self.data}/installer/VERSION", "v1.0.0\n")
+        repo = "https://github.com/Dave-Swagten/Medaltv-Linux/releases"
+        tgz = io.BytesIO()
+        with tarfile.open(fileobj=tgz, mode="w:gz") as t:
+            for f in FILES:
+                with open(os.path.join(ROOT, f), "rb") as src:
+                    data = src.read() + (b"// new\n" if f == "recorder.js" else b"")
+                info = tarfile.TarInfo(f"medaltv-linux-v9.9.9/{f}")
+                info.size = len(data)
+                t.addfile(info, io.BytesIO(data))
+        self.serve(f"{repo}/latest", f"{repo}/tag/v9.9.9")
+        self.serve(f"{repo}/download/v9.9.9/medaltv-linux-v9.9.9.tar.gz", tgz.getvalue())
+        self.serve(f"{repo}/download/v9.9.9/SHA256SUMS", f"{sha256(tgz.getvalue())}  medaltv-linux-v9.9.9.tar.gz\n")
+
+        self.src = f"{self.data}/installer"  # as the launcher starts it
+
+        running = subprocess.Popen([f"{self.data}/app/medal", "60"], executable=shutil.which("sleep"))
+        try:
+            self.update()
+        finally:
+            running.kill()
+            running.wait()
+        self.assertEqual(self.read("installer/VERSION"), "v1.0.0")
+        self.update()
+        self.assertEqual(self.read("installer/VERSION"), "v9.9.9")
+        self.assertTrue(self.read("app/resources/app/recorder.js").endswith("// new"))
 
     def test_rollback(self):
         self.feed(OLD, MID, NEW)
