@@ -46,7 +46,7 @@ Not affiliated with Medal.
 install -Dm755 install.sh %{buildroot}%{_datadir}/medaltv-linux/install.sh
 # (openSUSE refuses /usr/bin/env in a package's scripts)
 sed -i '1s|^#!/usr/bin/env bash$|#!/bin/bash|' %{buildroot}%{_datadir}/medaltv-linux/install.sh
-install -Dm644 -t %{buildroot}%{_datadir}/medaltv-linux medalpkg.py loader.js recorder.js portal.js logs.py
+install -Dm644 -t %{buildroot}%{_datadir}/medaltv-linux medalpkg.py loader.js recorder.js portal.js logs.py overlay.js overlay-input.js overlay-plugin.c overlay-plugin-x86_64.so
 echo "v%{version}" > %{buildroot}%{_datadir}/medaltv-linux/VERSION
 # tells install.sh the package provides the launcher and menu entry and updates medaltv-linux itself
 touch %{buildroot}%{_datadir}/medaltv-linux/PACKAGED
