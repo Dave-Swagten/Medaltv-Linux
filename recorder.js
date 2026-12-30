@@ -20,6 +20,9 @@
 // gpu-screen-recorder is the one on PATH, or else the Flathub app (install.sh installs one of them).
 // NO_RECORDER=1 (Medal's own switch) turns all this off.
 
+const overlay = require("./overlay.js");
+const camera = require("./camera-overlay.js");
+
 const HOOK = "__medalLinuxRecorder";
 const SCREEN_RECORDING = "1b7CpvXVSuB"; // Medal's "Screen Recording" game category
 const GSR_FLATPAK = "com.dec05eba.gpu_screen_recorder";
@@ -697,7 +700,7 @@ function heldModifiers(input) {
 const CODECS = { H264: "h264", H265: "hevc", HEVC: "hevc", AV1: "av1" };
 
 /** gpu-screen-recorder replay-mode arguments for Medal's recording settings and the gpu-screen-recorder options */
-function gsrArgs(settings, options, { outputDir, ipcSocket, monitors: list = [], audio = null, gameWindow = null }) {
+function gsrArgs(settings, options, { outputDir, ipcSocket, monitors: list = [], audio = null, gameWindow = null, plugin = null }) {
     const o = gsrOptions(options);
     const fps = Number(settings.TargetFPS) > 0 ? Math.round(Number(settings.TargetFPS)) : 60;
     const mbps = Number(settings.Bitrate) > 0 ? Number(settings.Bitrate) : 10; // Medal's Bitrate is in Mbps
@@ -731,6 +734,7 @@ function gsrArgs(settings, options, { outputDir, ipcSocket, monitors: list = [],
         "-cursor", settings.ShowCursor === false ? "no" : "yes",
         "-v", "no",
         "-fallback-cpu-encoding", "yes",
+        ...(plugin ? ["-p", plugin] : []),
         "-ipc", ipcSocket,
         "-o", outputDir,
     ];
@@ -801,6 +805,10 @@ const SEARCH_ROWS = [
     ["Audio", "linux-audio-input", "Microphone", "The microphone recorded in your clips", ["mic", "input", "voice"]],
     ["Audio", "linux-audio-separate-tracks", "Separate Audio Tracks", "Your microphone and what you hear on tracks of their own",
         ["tracks", "multitrack", "mute microphone"]],
+    ["Input overlay", "linux-overlay-enabled", "Input overlay", "Show your keyboard, mouse or DualSense controller inputs in your clips",
+        ["keyboard overlay", "controller overlay", "dualsense overlay", "mouse overlay", "keystrokes", "show keys", "show input", "input overlay", "overlay"]],
+    ["Camera overlay", "linux-camera-enabled", "Camera overlay", "Show a webcam or virtual camera in your clips",
+        ["webcam", "camera", "virtual camera", "obs", "v4l2", "v4l2loopback", "facecam", "camera overlay"]],
 ];
 const searchEntries = () => SEARCH_ROWS.map(([section, anchorId, label, description, keywords]) => ({
     id: `${RECORDING_PATH}#${anchorId}`, path: RECORDING_PATH, anchorId, kind: "row", parentLabels: [RECORDING_LABEL, section],
@@ -1016,7 +1024,70 @@ function audioPage(code) {
             "Also saves what you hear and your microphone on tracks of their own, so you can mute or turn down either one in Medal's editor. Players play the mixed track.",
             x(Handler, `{children:${x(Switch, `{checked:o.values.separateTracks,onCheckedChange:v=>change("separateTracks",v)}`)}}`))
         + `]})};`;
-    return component + code.replace(end, `,(0,${J}.jsx)(__medalLinuxAudio,{})]});export{`);
+    // Input overlay: keyboard/mouse/DualSense artwork baked into clips by the recorder, settings from recorder.json
+    const pickOverlay = (id, title, desc, key, list, numeric = false) => setting(id, title, desc,
+        x(Handler, `{children:d=>(0,${J}.jsxs)(${Select},{value:String(o.values.${key}),onValueChange:v=>change("${key}",${numeric ? "Number(v)" : "v"}),children:[`
+            + x(Trigger, `{"aria-labelledby":d,className:"w-56",children:${x(Value, `{children:(o.${list}.find(c=>String(c.value)===String(o.values.${key}))||{label:String(o.values.${key})}).label}`)}}`)
+            + `,${x(Content, `{children:o.${list}.map(c=>${x(Item, "{value:String(c.value),children:c.label},c.value")})}`)}]})}`));
+    const posRow = setting("linux-overlay-position", "Position", "Which corner of your clips the overlay is in.",
+        x(Handler, `{children:(0,${J}.jsx)("div",{className:"grid grid-cols-2 gap-1.5",role:"group","aria-label":"Overlay position",children:o.positions.map(p=>`
+            + `(0,${J}.jsx)("button",{type:"button",onClick:()=>change("position",p.value),"aria-pressed":o.values.position===p.value,title:p.label,`
+            + `className:"h-9 w-20 rounded-md border text-xs "+(o.values.position===p.value?"border-success-500 bg-success-500/20 text-foreground-0":"border-stroke-0/16 text-foreground-300 hover:border-stroke-0/32"),children:p.label},p.value))})}`));
+    const previewBox = x('"div"', `{className:"flex flex-col gap-2 rounded-lg bg-neutral-0/4 p-4",children:[`
+        + x('"span"', '{className:"text-sm font-medium text-foreground-0",children:"Preview"}')
+        + `,o.previews&&o.previews[o.values.layout]&&${x('"img"', '{src:o.previews[o.values.layout],alt:"",className:"max-h-32 w-auto self-start rounded-md",style:{maxWidth:"100%"}}')}`
+        + `,${x('"span"', '{className:"text-xs text-foreground-300",children:"The overlay is drawn into clips while Medal records."}')}]}`);
+    const noticeBox = (message, detail) => x('"div"', `{className:"flex flex-col gap-1 rounded-lg bg-danger-500/10 p-4 text-sm text-danger-300",children:[`
+        + x('"span"', `{className:"font-medium",children:${message}}`)
+        + (detail ? `,${x('"span"', `{className:"whitespace-pre-wrap text-xs text-foreground-300",children:${detail}}`)}` : "")
+        + `]}`);
+    const notices = [
+        `!o.pluginAvailable&&${noticeBox(JSON.stringify("The overlay plugin isn't installed. Run install.sh again."), null)}`,
+        `o.permission&&!o.permission.ok&&${noticeBox("o.permission.message", "o.permission.manual")}`,
+        `o.error&&${noticeBox('"Overlay error: "+o.error', null)}`,
+    ];
+    const overlayComponent = `var __medalLinuxOverlay=()=>{const[o,setO]=${R}.useState(null);${loadOptions(R, "linuxOverlayOptions", "medal-linux-overlay")}`
+        + `if(!o)return null;const change=(k,v)=>{setO({...o,values:{...o.values,[k]:v}});MedalIPC.sendRecorderWSRequest("linuxSetOverlayOption",{key:k,value:v}).then(r=>r&&setO(r))};`
+        + `return(0,${J}.jsxs)(${Section},{id:"linux-overlay",header:${x(Header, '{children:"Input overlay"}')},children:[`
+        + setting("linux-overlay-enabled", "Input overlay", "Show your keyboard, mouse or DualSense controller inputs in your clips.",
+            x(Handler, `{children:${x(Switch, '{checked:o.values.enabled,onCheckedChange:v=>change("enabled",v)}')}}`)) + ","
+        + pickOverlay("linux-overlay-layout", "Layout", "Which keys or controller the overlay shows.", "layout", "layouts") + ","
+        + posRow + ","
+        + pickOverlay("linux-overlay-size", "Size", "The overlay's height, as a percentage of your video's height.", "heightPercent", "sizes", true) + ","
+        + previewBox + "," + notices.join(",")
+        + `]})};`;
+    // Camera overlay: a webcam or virtual camera (V4L2 via ffmpeg, drawn by Medal's plugin) in a corner of clips
+    const cameraPick = (id, title, desc, key, list, numeric = false) => setting(id, title, desc,
+        x(Handler, `{children:d=>(0,${J}.jsxs)(${Select},{value:String(o.values.${key}),onValueChange:v=>change("${key}",${numeric ? "Number(v)" : "v"}),children:[`
+            + x(Trigger, `{"aria-labelledby":d,className:"w-56",children:${x(Value, `{children:(o.${list}.find(c=>String(c.value)===String(o.values.${key}))||{label:String(o.values.${key})}).label}`)}}`)
+            + `,${x(Content, `{children:o.${list}.map(c=>${x(Item, "{value:String(c.value),children:c.label},c.value")})}`)}]})}`));
+    const cameraDeviceRow = setting("linux-camera-device", "Camera", "The webcam or virtual camera to record. Real webcams can only be used by one program at a time.",
+        x(Handler, `{children:d=>(0,${J}.jsxs)(${Select},{value:o.values.device,onValueChange:v=>change("device",v),children:[`
+            + x(Trigger, `{"aria-labelledby":d,className:"w-56",children:${x(Value, `{children:(o.devices.find(c=>c.value===o.values.device)||{label:o.values.device||"No camera selected"}).label}`)}}`)
+            + `,${x(Content, `{children:o.devices.length?o.devices.map(c=>${x(Item, "{value:c.value,children:c.label},c.value")}):(0,${J}.jsx)(${Item},{value:"",children:"No cameras found"},"none")}`)}]})}`));
+    const cameraPosRow = setting("linux-camera-position", "Position", "Which corner of your clips the camera is in.",
+        x(Handler, `{children:(0,${J}.jsx)("div",{className:"grid grid-cols-2 gap-1.5",role:"group","aria-label":"Camera overlay position",children:o.positions.map(p=>`
+            + `(0,${J}.jsx)("button",{type:"button",onClick:()=>change("position",p.value),"aria-pressed":o.values.position===p.value,title:p.label,`
+            + `className:"h-9 w-20 rounded-md border text-xs "+(o.values.position===p.value?"border-success-500 bg-success-500/20 text-foreground-0":"border-stroke-0/16 text-foreground-300 hover:border-stroke-0/32"),children:p.label},p.value))})}`));
+    const cameraNotices = [
+        `!o.supported&&${noticeBox("o.notice", null)}`,
+        `o.supported&&o.notice&&${noticeBox("o.notice", "o.virtualCameraNote")}`,
+        `o.error&&${noticeBox('"Camera error: "+o.error', null)}`,
+    ];
+    const cameraComponent = `var __medalLinuxCamera=()=>{const[o,setO]=${R}.useState(null);${loadOptions(R, "linuxCameraOptions", "medal-linux-camera")}`
+        + `if(!o)return null;const change=(k,v)=>{setO({...o,values:{...o.values,[k]:v}});MedalIPC.sendRecorderWSRequest("linuxSetCameraOption",{key:k,value:v}).then(r=>r&&setO(r))};`
+        + `return(0,${J}.jsxs)(${Section},{id:"linux-camera-overlay",header:${x(Header, '{children:"Camera overlay"}')},children:[`
+        + setting("linux-camera-enabled", "Camera overlay", "Show a webcam or virtual camera in your clips.",
+            x(Handler, `{children:${x(Switch, '{checked:o.values.enabled,onCheckedChange:v=>change("enabled",v)}')}}`)) + ","
+        + cameraDeviceRow + ","
+        + setting("linux-camera-virtual", "Virtual cameras", "Also list virtual cameras such as OBS Studio's Virtual Camera. On Linux these use v4l2loopback.",
+            x(Handler, `{children:${x(Switch, '{checked:o.values.virtualCameras,onCheckedChange:v=>change("virtualCameras",v)}')}}`)) + ","
+        + cameraPosRow + ","
+        + cameraPick("linux-camera-size", "Size", "The camera's height, as a percentage of your video's height.", "heightPercent", "sizes", true) + ","
+        + `${x('"span"', '{className:"text-xs text-foreground-300",children:"The camera is drawn into clips alongside the input overlay while Medal records."}')},`
+        + cameraNotices.join(",") + (cameraNotices.length ? "," : "")
+        + `]})};`;
+    return component + overlayComponent + cameraComponent + code.replace(end, `,(0,${J}.jsx)(__medalLinuxAudio,{}),(0,${J}.jsx)(__medalLinuxOverlay,{}),(0,${J}.jsx)(__medalLinuxCamera,{})]});export{`);
 }
 
 /**
@@ -1476,6 +1547,22 @@ function install() {
         fs.writeFileSync(optionsFile, JSON.stringify(options, null, 4) + "\n");
     };
     let fields = GSR_FIELDS, screens = [], devices = null;
+    // Input overlay (keyboard/mouse/DualSense): settings here, input read in Medal's main process, baked in by the
+    // gpu-screen-recorder plugin; see overlay.js and overlay-plugin.c
+    const overlayDir = path.join(path.dirname(optionsFile), "overlay");
+    const overlayPlugin = path.join(__dirname, "overlay-plugin.so");
+    const overlayAsar = process.env.MEDALTV_OVERLAY_ASAR || path.join(__dirname, "..", "_app.asar");
+    const overlayController = overlay.createOverlay({ BrowserWindow, app, dir: overlayDir, pluginPath: overlayPlugin, asarPath: overlayAsar, log, warn });
+    overlayController.setOptions(options);
+    let warnedOverlayPlugin = false, overlayPluginFailed = false;
+    // Camera overlay: ffmpeg reads the V4L2 camera into a frame file and Medal's gpu-screen-recorder plugin draws it
+    // alongside the input overlay; see camera-overlay.js and overlay-plugin.c
+    let cameraDevices = [], cameraKnown = false, cameraKnownAt = 0, cameraSupported = null;
+    let cameraSupportPromise = null, cameraScanPromise = null;
+    let cameraLastError = "", warnedCameraMissing = false, warnedCameraUnsupported = false;
+    let cameraChild = null, cameraChildKey = "", cameraDesired = null, cameraRetryTimer = null;
+    let cameraFrameTail = Buffer.alloc(0), cameraGeneration = 0;
+    const cameraFrameFile = path.join(overlayDir, "camera");
     const wayland = process.env.XDG_SESSION_TYPE === "wayland" || !!process.env.WAYLAND_DISPLAY;
     // Only record the game (Wayland): the game's window through the desktop's screen-sharing portal, one restore token
     // per game, so the desktop asks for each game's window once
@@ -1512,6 +1599,156 @@ function install() {
         // (starting it can take many seconds on a slow computer; Medal waits 45 s for its recorder to be ready)
         execFile(how.cmd, [...how.pre, flag], { timeout: 30000 }, (_, out) => resolve(out || ""));
     });
+    async function refreshCameraSupport(force = false) {
+        if (cameraSupported !== null && !force) return cameraSupported;
+        cameraSupportPromise ??= gsrQuery("--version").then(out => {
+            cameraSupported = camera.supportsCameraSources(out);
+            return cameraSupported;
+        }).finally(() => { cameraSupportPromise = null; });
+        return cameraSupportPromise;
+    }
+    async function refreshCameras(force = false) {
+        if (cameraKnown && !force && Date.now() - cameraKnownAt < 5000) return cameraDevices;
+        cameraScanPromise ??= gsrQuery("--list-v4l2-devices").then(out => {
+            // gsr's list can miss v4l2loopback virtual cameras (and be empty); scan /dev/video* + sysfs too
+            cameraDevices = camera.mergeV4l2Devices(camera.scanV4l2Devices(), camera.parseV4l2Devices(out));
+            cameraKnown = true;
+            cameraKnownAt = Date.now();
+            return cameraDevices;
+        }).finally(() => { cameraScanPromise = null; });
+        return cameraScanPromise;
+    }
+    function cameraSpecForOverlay() {
+        const conf = camera.cameraOptions(options);
+        if (!conf.enabled) return null;
+        if (cameraSupported !== true) {
+            if (!warnedCameraUnsupported) {
+                warnedCameraUnsupported = true;
+                warn("camera overlay: the installed gpu-screen-recorder is too old for Medal's overlay plugin");
+            }
+            cameraLastError = "Camera overlays need gpu-screen-recorder.";
+            return null;
+        }
+        const dev = camera.resolveCameraDevice(conf.device, cameraDevices);
+        if (!dev) {
+            cameraLastError = conf.device ? `Camera "${conf.device}" was not found` : "No camera is selected";
+            if (!warnedCameraMissing) { warnedCameraMissing = true; warn(`camera overlay: ${cameraLastError}; recording without it`); }
+            return null;
+        }
+        return { device: dev.value, position: conf.position, heightPercent: conf.heightPercent, aspect: dev.aspect };
+    }
+    function failCamera(message) {
+        if (cameraLastError === message) return;
+        cameraLastError = message;
+        warn(`camera overlay: ${message}`);
+        notifyCamera();
+    }
+    function killCameraChild() {
+        const child = cameraChild;
+        cameraChild = null;
+        cameraChildKey = "";
+        if (child && child.exitCode === null && child.signalCode === null) {
+            try { child.kill("SIGTERM"); } catch {}
+            const force = setTimeout(() => { try { child.kill("SIGKILL"); } catch {} }, 2000);
+            if (force.unref) force.unref();
+            child.once("exit", () => clearTimeout(force));
+        }
+    }
+    function stopCameraCapture() {
+        cameraDesired = null;
+        if (cameraRetryTimer) { clearTimeout(cameraRetryTimer); cameraRetryTimer = null; }
+        killCameraChild();
+        cameraFrameTail = Buffer.alloc(0);
+        try { fs.rmSync(cameraFrameFile, { force: true }); } catch {}
+    }
+    function writeCameraFrame(spec, frame) {
+        try {
+            fs.mkdirSync(overlayDir, { recursive: true });
+            const record = camera.cameraFrameRecord({
+                width: camera.CAMERA_FRAME_WIDTH, height: camera.CAMERA_FRAME_HEIGHT,
+                position: spec.position, heightPercent: spec.heightPercent,
+                generation: ++cameraGeneration, data: frame,
+            });
+            const tmp = `${cameraFrameFile}.${process.pid}.${cameraGeneration}.tmp`;
+            fs.writeFileSync(tmp, record);
+            fs.renameSync(tmp, cameraFrameFile);
+            if (cameraLastError) { cameraLastError = ""; notifyCamera(); }
+        } catch (e) {
+            failCamera(`couldn't write the camera frame: ${e.message}`);
+        }
+    }
+    function scheduleCameraRetry() {
+        if (cameraRetryTimer || !cameraDesired) return;
+        cameraRetryTimer = setTimeout(() => {
+            cameraRetryTimer = null;
+            if (cameraDesired && !cameraChild) startCameraChild(cameraDesired);
+        }, 5000);
+    }
+    function startCameraChild(spec) {
+        killCameraChild();
+        if (cameraRetryTimer) { clearTimeout(cameraRetryTimer); cameraRetryTimer = null; }
+        cameraFrameTail = Buffer.alloc(0);
+        const args = camera.cameraHelperArgs(spec);
+        if (!args.length) { failCamera("No camera is selected"); return; }
+        cameraChildKey = JSON.stringify({ device: spec.device });
+        let child;
+        try {
+            child = spawn("ffmpeg", args, { stdio: ["ignore", "pipe", "pipe"] });
+        } catch (e) {
+            failCamera(`couldn't start ffmpeg for "${spec.device}": ${e.message}`);
+            scheduleCameraRetry();
+            return;
+        }
+        cameraChild = child;
+        const frameBytes = camera.CAMERA_FRAME_WIDTH * camera.CAMERA_FRAME_HEIGHT * 4;
+        let lastError = "";
+        child.stdout.on("data", chunk => {
+            if (cameraChild !== child) return;
+            cameraFrameTail = cameraFrameTail.length ? Buffer.concat([cameraFrameTail, chunk]) : chunk;
+            while (cameraFrameTail.length >= frameBytes) {
+                const frame = cameraFrameTail.subarray(0, frameBytes);
+                cameraFrameTail = cameraFrameTail.length > frameBytes ? cameraFrameTail.subarray(frameBytes) : Buffer.alloc(0);
+                const current = cameraDesired || spec;
+                writeCameraFrame(current, frame);
+            }
+        });
+        const err = d => {
+            if (cameraChild !== child) return;
+            String(d).split(/\r?\n/).forEach(l => {
+                l = l.trim();
+                if (!l) return;
+                lastError = l;
+                log("camera:", l);
+            });
+        };
+        child.stderr.on("data", err);
+        child.on("error", e => {
+            if (cameraChild !== child) return;
+            cameraChild = null;
+            cameraChildKey = "";
+            failCamera(`couldn't start ffmpeg for "${spec.device}": ${e.message}`);
+            scheduleCameraRetry();
+        });
+        child.on("exit", (code, signal) => {
+            if (cameraChild !== child) return;
+            cameraChild = null;
+            cameraChildKey = "";
+            cameraFrameTail = Buffer.alloc(0);
+            if (!cameraDesired) return;
+            const why = lastError || `ffmpeg stopped (${signal ?? code})`;
+            failCamera(`couldn't use camera "${spec.device}": ${why}`);
+            scheduleCameraRetry();
+        });
+        log(`camera overlay: device="${spec.device}" via ffmpeg (${args.join(" ")})`);
+    }
+    /** Runs one camera helper for the current camera/recording state, leaving it alone when nothing changed */
+    function syncCameraCapture(spec) {
+        cameraDesired = spec ? { ...spec } : null;
+        if (!spec) { stopCameraCapture(); return; }
+        const key = JSON.stringify({ device: spec.device });
+        if (cameraChild && cameraChildKey === key) return;
+        startCameraChild(spec);
+    }
     /**
      * What gpu-screen-recorder lists with `flag`, given to `found` if it lists anything: one lookup at a time, and none
      * for `keep` ms after the last. soon() waits a second at most, for Medal's pages: true if it's still looking.
@@ -1558,7 +1795,7 @@ function install() {
         // the clip hotkeys are bound while Medal records (a game starting, with only the game recorded)
         whenReady(registerHotkeys);
         if (!medal.ClipFolder || !devicesFound) return;
-        if (!recording()) return stopGsr();
+        if (!recording()) { stopCameraCapture(); return stopGsr(); }
         const outputDir = path.join(medal.ClipFolder, "Clips", "Screen Recording");
         fs.mkdirSync(outputDir, { recursive: true });
         const how = gsrCommand();
@@ -1576,11 +1813,30 @@ function install() {
                 return stopGsr();
             }
         }
-        const args = [...how.pre, ...gsrArgs(medal, options, { outputDir, ipcSocket: socket, monitors: screens, audio: devices, gameWindow })];
-        if (gsr && gsrRunning === args.join("\0")) return;
+        const overlayConf = overlay.overlayOptions(options);
+        const cameraConf = camera.cameraOptions(options);
+        const cameraSpec = cameraSpecForOverlay();
+        const needsPlugin = overlayConf.enabled || cameraConf.enabled;
+        const pluginOn = needsPlugin && !overlayPluginFailed && overlayController.pluginAvailable();
+        if (overlayConf.enabled && !pluginOn && !warnedOverlayPlugin) {
+            warnedOverlayPlugin = true;
+            warn(`recording overlay: ${path.basename(overlayPlugin)} is missing; run install.sh again to build it`);
+        }
+        if (cameraConf.enabled && !pluginOn) {
+            failCamera("The camera overlay plugin isn't available; run install.sh again.");
+        }
+        syncCameraCapture(pluginOn && cameraSpec ? cameraSpec : null);
+        const gsrPre = [...how.pre];
+        if (pluginOn && how.cmd === "flatpak") gsrPre.splice(1, 0, `--env=MEDALTV_OVERLAY_DIR=${overlayDir}`);
+        const args = [...gsrPre, ...gsrArgs(medal, options, { outputDir, ipcSocket: socket, monitors: screens, audio: devices, gameWindow, plugin: pluginOn ? overlayPlugin : null })];
+        if (gsr && gsrRunning === args.join("\0")) {
+            if (pluginOn) overlayController.start(); else overlayController.stop();
+            return;
+        }
         stopGsr();
         // the one before still has the control socket: started now, the new one can't listen on it and quits
         if (stopping) return void stopping.then(() => { if (!gsr && !stopping) startGsr(); });
+        if (pluginOn) overlayController.start(); else overlayController.stop();
         gsrRunning = args.join("\0");
         gsrTracks = audioTracks(audioOptions(options, devices)).length;
         ipcSocket = socket;
@@ -1590,14 +1846,17 @@ function install() {
         // (Flatpak's sandbox then dies with it: --die-with-parent.)
         const withParent = onPath("setpriv") ? ["setpriv", "--pdeathsig", "INT", "--"] : [];
         const [cmd, ...cmdArgs] = [...withParent, how.cmd, ...args];
-        const child = spawn(cmd, cmdArgs, { stdio: ["ignore", "pipe", "pipe"] });
+        const usedPlugin = pluginOn;
+        const child = spawn(cmd, cmdArgs, { stdio: ["ignore", "pipe", "pipe"], env: pluginOn ? { ...process.env, MEDALTV_OVERLAY_DIR: overlayDir } : process.env });
         const startedAt = Date.now();
         gsr = child;
+        let pluginLoadFailed = false;
         if (windowGame) watchGameWindow(child, windowGame, gameWindow, startedAt);
         const out = d => String(d).trim().split("\n").forEach(l => {
             if (!l) return;
             log("gsr:", l);
             if (how.cmd === "flatpak" && /kms server died or never started/.test(l)) kmsFailed();
+            if (usedPlugin && /failed to load plugin|plugin.*fail|overlay plugin/i.test(l)) pluginLoadFailed = true;
             if (windowGame && /previous state: "streaming", new state: "paused"/.test(l)) windowPaused(child, windowGame);
         });
         child.stdout.on("data", out);
@@ -1607,12 +1866,19 @@ function install() {
             if (gsr !== child) return;
             gsr = null;
             if (code === null && signal === null) return; // never started (the error above)
+            if (usedPlugin && code !== 0 && pluginLoadFailed && !overlayPluginFailed) {
+                overlayPluginFailed = true;
+                overlayController.stop();
+                warn("gpu-screen-recorder couldn't load Medal's overlay plugin; recording without the overlay");
+            }
             // the game's window, gone within moments: its share dialog was closed (or the desktop has no portal).
             // Starting again would ask again and again, so the monitor for the rest of this game.
             if (windowGame && code !== 0 && Date.now() - startedAt < 60000 && game?.sessionId === windowGame.sessionId) {
                 windowDeclined = windowGame.sessionId;
                 warn(`no window picked for ${windowGame.categoryName}; recording the monitor until it ends`);
-            } else if (!needsSystemInstall()) warn(`gpu-screen-recorder stopped (${signal ?? code}); restarting in 5 s`);
+            } else if (!needsSystemInstall()) {
+                warn(`gpu-screen-recorder stopped (${signal ?? code}); restarting in 5 s`);
+            }
             if (!needsSystemInstall()) recorderStopped();
             setTimeout(function restart() {
                 // it can't work until it's installed system-wide: started again once it is
@@ -1770,6 +2036,7 @@ function install() {
     /** Resolves when the recorder that was stopped last has exited */
     let stopping = null;
     function stopGsr() {
+        overlayController.stop();
         const child = gsr;
         gsr = null;
         gsrRunning = "";
@@ -2169,6 +2436,47 @@ function install() {
         startGsr();
         return { ...(devices ?? audioDevices("")), values: audioOptions(options, devices) };
     }
+    // the Input overlay section's settings, saved in recorder.json and rendered by overlay.js
+    async function overlaySettingsResponse() {
+        overlayController.setOptions(options);
+        return overlay.overlaySettings(overlayController);
+    }
+    async function setOverlayOption({ key, value } = {}) {
+        const update = overlay.overlaySetting(key, value);
+        if (!update) return null;
+        if (key === "enabled" && value === true) overlayPluginFailed = false;
+        saveOptions({ ...options, ...update });
+        overlayController.setOptions(options);
+        if (key === "enabled" && !options.overlayEnabled) overlayController.disable();
+        log(`overlay: ${key}=${JSON.stringify(value)}`);
+        startGsr();
+        return overlaySettingsResponse();
+    }
+    function notifyCamera() {
+        for (const wc of webContents.getAllWebContents()) {
+            if (!wc.isDestroyed()) wc.executeJavaScript('dispatchEvent(new Event("medal-linux-camera"))').catch(() => {});
+        }
+    }
+    // the Camera overlay section's settings (V4L2 devices via gpu-screen-recorder)
+    async function cameraSettingsResponse() {
+        await Promise.all([refreshCameras(), refreshCameraSupport()]);
+        return camera.cameraSettings({ saved: options, devices: cameraDevices, supported: cameraSupported === true, error: cameraLastError });
+    }
+    async function setCameraOption({ key, value } = {}) {
+        const update = camera.cameraSetting(key, value);
+        if (!update) return null;
+        saveOptions({ ...options, ...update });
+        if (key === "enabled") { cameraLastError = ""; warnedCameraMissing = false; warnedCameraUnsupported = false; }
+        if (key === "device" || key === "virtualCameras") {
+            cameraLastError = "";
+            warnedCameraMissing = false;
+            if (key === "device") warnedCameraUnsupported = false;
+        }
+        log(`camera overlay: ${key}=${JSON.stringify(value)}`);
+        if (key === "virtualCameras") await refreshCameras(true);
+        startGsr();
+        return cameraSettingsResponse();
+    }
     const optionValues = () => ({ ...gsrOptions(options, fields), recordDesktop: recordDesktop(), gameOnly: gameOnly(), gameOnlyAvailable: wayland,
         playing: game?.categoryName ?? null, playingIcon: game ? gameIcon(game.categoryId) : null,
         gameWindow: pickedWindow && game && pickedWindow.sessionId === game.sessionId ? { game: pickedWindow.game, title: pickedWindow.title } : null });
@@ -2511,6 +2819,10 @@ function install() {
             case "linuxSetRecorderOption": return setRecorderOption(params);
             case "linuxAudioOptions": return audioSettings();
             case "linuxSetAudioOption": return setAudioOption(params);
+            case "linuxOverlayOptions": return overlaySettingsResponse();
+            case "linuxSetOverlayOption": return setOverlayOption(params);
+            case "linuxCameraOptions": return cameraSettingsResponse();
+            case "linuxSetCameraOption": return setCameraOption(params);
             case "linuxGameDetection": return detectionState();
             case "linuxRunningPrograms": return runningPrograms();
             case "linuxAddGameProgram": return addGameProgram(params);
@@ -2527,7 +2839,7 @@ function install() {
             log(`connected to Medal on port ${rec.port}`);
             try {
                 await call("handshake", { preferredVersion: 1, supportedVersions: [1] });
-                await Promise.all([monitorList.look(), audioList.look()]);
+                await Promise.all([monitorList.look(), audioList.look(), refreshCameraSupport(), refreshCameras()]);
                 devicesFound = true;
                 onSettings(await call("recordingSettings"));
                 await setDefaults().catch(e => warn("could not set gpu-screen-recorder's defaults:", e.message));
@@ -2556,6 +2868,7 @@ function install() {
             log(`disconnected from Medal (${ev.code} ${ev.reason})`);
             ws = null;
             watchGames(false);
+            stopCameraCapture();
             stopGsr();
             capturing?.();
             capturing = null;
@@ -2568,11 +2881,19 @@ function install() {
     }
 
     globalThis[HOOK] = { start: connect };
-    app.on("will-quit", stopGsr);
+    app.on("will-quit", () => { stopCameraCapture(); stopGsr(); overlayController.destroy(); });
 }
 
 module.exports = {
     HOOK, PATCHES, kdeRestoreWindows, similarTitle, recorderModesPage, importAlias, exportNames, windowQuestionDialog, hideIds, barePage, recordingPage, RECORDING_PAGES, searchResults, searchList, searchEntries, SEARCH_ROWS, recorderGamesPage, programName, flatpakApp, programWords, programGames, pickablePrograms, robloxPlace, robloxPlayerLog, macApp, KNOWN_GAMES, winePath, gameFolderNames, sameGame, wineGames, libraryTitles, libraryInstalls, bottlesPrograms, WINE_HELPERS, monitorField, MOVED_REDIRECT, QUALITY_PRESETS, clipSizes, editorBitrates, recorderMonitorPage, loadOptions, DESKTOP_OFF_NOTE, statusMenu, otherRecorders, startedRecorders, otherRecordersText, exposeGameLookup, robloxSubgame, vdfValues, steamAppId, UI_PATCHES, GSR_FIELDS, patchRecorder, qualityPage, applySettings, hotkeys, clipLength, accelerator,
     keyName, heldModifiers, gsrOptions, gsrArgs, audioDevices, audioOptions, audioTracks, titleTracksArgs, rebuildHeaderArgs, rebuiltAvcc, headerMismatch, mp4Avcc, avccSets, packetSets, TRACK_TITLES, audioPage, monitors, activeDisplays, captureTarget, medalResolution, medalDefaults,
     medalCodecs, install,
+    overlayOptions: overlay.overlayOptions, overlaySetting: overlay.overlaySetting, overlayPressed: overlay.overlayPressed,
+    extractOverlaySvgs: overlay.extractOverlaySvgs, OVERLAY_LAYOUTS: overlay.OVERLAY_LAYOUTS, OVERLAY_POSITIONS: overlay.OVERLAY_POSITIONS,
+    OVERLAY_SIZES: overlay.OVERLAY_SIZES, overlay,
+    CAMERA_POSITIONS: camera.CAMERA_POSITIONS, CAMERA_SIZES: camera.CAMERA_SIZES,
+    cameraOptions: camera.cameraOptions, cameraSetting: camera.cameraSetting,
+    cameraHelperArgs: camera.cameraHelperArgs, cameraFrameRecord: camera.cameraFrameRecord,
+    parseV4l2Devices: camera.parseV4l2Devices, scanV4l2Devices: camera.scanV4l2Devices, mergeV4l2Devices: camera.mergeV4l2Devices,
+    supportsCameraSources: camera.supportsCameraSources, cameraSettings: camera.cameraSettings,
 };

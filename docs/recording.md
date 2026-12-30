@@ -105,6 +105,40 @@ play, then what you hear and your microphone on their own. Medal's player and ed
 Microphone, to mute or turn down either one. The tracks are titled with `ffmpeg` after each clip is saved, without
 encoding them again.
 
+### Input overlay
+
+**Input overlay** (under Audio on Linux Recording) shows what you press in your clips: the keyboard, mouse, or a
+DualSense controller, drawn over the recording before it is encoded. Turn it on and pick:
+
+- **Layout**: QWERTY (Truncated), QWERTY (Full), Arrow Keys, AZERTY (Truncated), or DualSense. Medal's own overlay
+  artwork is used, taken from Medal's app files at runtime.
+- **Position**: Top left, Top right, Bottom left (the default) or Bottom right.
+- **Size**: Small (15%), Medium (25%, the default) or Large (35%) of the video's height.
+
+It reads keyboard, mouse and controller input from `/dev/input/event*` in Medal's main process. Those devices are
+usually readable only by root and the `input` group, so the installer (or the first setup) offers to add a udev rule
+that grants the active desktop user access (`SUBSYSTEM=="input", KERNEL=="event*", TAG+="uaccess"` in
+`/etc/udev/rules.d/60-medaltv-input.rules`), with adding your user to the `input` group as fallback. `--update` never
+prompts. If Medal still can't read input, Linux Recording › Input overlay shows a notice with the commands, or a
+manual note on NixOS and SteamOS (where `/etc` is managed differently or reset by updates). The overlay and its
+options are kept in `~/.config/medaltv-linux/recorder.json`.
+
+### Camera overlay
+
+**Camera overlay** (under Input overlay on Linux Recording) shows a webcam or virtual camera in a corner of your
+clips. Pick the camera, corner and height (Small/Medium/Large), then enable it. Medal reads the camera through V4L2
+with ffmpeg and its gpu-screen-recorder plugin draws the camera together with the input overlay, so both overlays can
+be enabled at once.
+
+- A real webcam can only be open in one program at a time. If another app is using the camera, recording continues
+  without the camera and Linux Recording shows the error. Cameras that only expose a PipeWire/libcamera interface,
+  rather than V4L2, aren't supported.
+- **Virtual cameras**: OBS Studio's Virtual Camera on Linux needs the `v4l2loopback` kernel module (for example
+  `v4l2loopback-dkms` on Arch/Debian or `akmod-v4l2loopback` on Fedora). Load it with options such as
+  `exclusive_caps=1 card_label="OBS Virtual Camera"`, then start OBS's Virtual Camera. On NixOS and SteamOS this has to
+  be configured manually. Turn on **Virtual cameras** to list those devices.
+- The camera is captured at 640x360, 30 fps and scaled into its 16:9 corner box without stretching.
+
 ### The top bar's recorder menu
 
 Click "Waiting for game" to pick the monitor (with previews), Record Desktop and the microphone right there, or to add
@@ -129,8 +163,8 @@ section.
 
 What the Linux recorder can't do is hidden, so it doesn't look like it works. Your saved settings for these are kept.
 
-- **Pages**: Screen Recording (its monitor picker is on Linux Recording), Video Overlays, Auto Clipping, Custom Game
-  Settings and Overlay
+- **Pages**: Screen Recording (its monitor picker is on Linux Recording), Medal's Windows Video Overlays page (the
+  Linux input overlay is on Linux Recording instead), Auto Clipping, Custom Game Settings and Overlay
 - **Hotkeys**: long recordings, bookmarks and screenshots, and Voice Clipping
 - **Top bar**: the Long Recording and Auto Clip buttons, and Windows' game and desktop capture picker
 - **Recorder settings**: game switching and Medal's own game detection options

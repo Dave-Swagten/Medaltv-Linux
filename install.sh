@@ -25,7 +25,7 @@ MEDALMOD_REPO=${MEDALMOD_REPO:-Dave-Swagten/MedalMod}
 REPO=${MEDALTV_REPO:-Dave-Swagten/Medaltv-Linux}
 APPROVED=https://raw.githubusercontent.com/$REPO/medal-approved/approved.json
 # the Linux parts, which the launcher's copy of this installer keeps (and updates)
-FILES="install.sh medalpkg.py loader.js recorder.js portal.js logs.py"
+FILES="install.sh medalpkg.py loader.js recorder.js portal.js logs.py overlay.js overlay-input.js camera-overlay.js overlay-plugin.c overlay-plugin-x86_64.so"
 MEDALMOD_ASSET=medalmod-dist.zip
 
 DATA=${XDG_DATA_HOME:-$HOME/.local/share}/medaltv-linux
@@ -220,6 +220,95 @@ install_gsr() {
 # (the AppImage asks itself, with a dialog)
 if [ "$update" = 0 ] && [ -z "${MEDALTV_GSR_ASKED:-}" ] && ! has_gsr; then install_gsr; fi
 
+# --- input permission for the recording overlay (Linux Recording > Input overlay) ---
+# Reads /dev/input/event* in Medal's main process; by default those are root:input 0660. Prefer a udev uaccess rule
+# (the active desktop user gets access), falling back to the input group. Never prompts under --update.
+input_has_devices() { compgen -G "/dev/input/event*" >/dev/null 2>&1; }
+input_readable() {
+    local f node name
+    for f in /dev/input/event*; do
+        [ -e "$f" ] || continue
+        [ -r "$f" ] || continue
+        node=$(basename "$f")
+        name=$(cat "/sys/class/input/$node/device/name" 2>/dev/null || true)
+        case $(printf '%s' "$name" | tr '[:upper:]' '[:lower:]') in
+            *keyboard*|*kbd*|*mouse*|*controller*|*dualsense*|*dualshock*|*gamepad*|*joystick*|*xbox*) return 0 ;;
+        esac
+    done
+    return 1
+}
+input_os() {
+    local id="" like=""
+    if [ -r /etc/os-release ]; then
+        id=$(sed -nE 's/^ID="?([^"]*)"?.*/\1/p' /etc/os-release | head -n1 | tr '[:upper:]' '[:lower:]')
+        like=$(sed -nE 's/^ID_LIKE="?([^"]*)"?.*/\1/p' /etc/os-release | head -n1 | tr '[:upper:]' '[:lower:]')
+    fi
+    case " $id $like " in
+        *" nixos "*) echo nixos ;;
+        *" steamos "*) echo steamos ;;
+        *) echo linux ;;
+    esac
+}
+setup_input_permission() {
+    input_has_devices || return 0
+    input_readable && return 0
+    local rule='SUBSYSTEM=="input", KERNEL=="event*", TAG+="uaccess"'
+    local file=/etc/udev/rules.d/60-medaltv-input.rules
+    local os
+    os=$(input_os)
+    if [ "$os" = nixos ]; then
+        echo "Medal's recording overlay needs permission to read keyboard, mouse and controller input (/dev/input/event*)."
+        echo "On NixOS, add this to configuration.nix:"
+        echo "  services.udev.extraRules = ''"
+        echo "    $rule"
+        echo "  '';"
+        echo "(or add your user to the \"input\" group there), then run nixos-rebuild switch and log out and back in."
+        return 0
+    fi
+    if [ "$os" = steamos ]; then
+        echo "Medal's recording overlay needs permission to read keyboard, mouse and controller input (/dev/input/event*)."
+        echo "On SteamOS the system partition is read-only and updates reset udev rules. Add your user to the input group from a terminal:"
+        echo "  sudo usermod -aG input \"$USER\""
+        echo "Then log out and back in (or reboot)."
+        return 0
+    fi
+    local answer="" sudo_cmd=""
+    if [ -t 0 ] && [ -t 1 ]; then
+        echo "Medal's recording overlay needs permission to read keyboard, mouse and controller input (/dev/input/event*)."
+        echo "It can install a udev rule (recommended), or add you to the input group, so Medal can read them."
+        read -rp "Allow Medal to read input devices now? [Y/n] " answer || answer="n"
+    else
+        answer="n"
+    fi
+    case $answer in
+        [nN]*|"") ;;
+        *)
+            if [ "$(id -u)" != 0 ]; then
+                if command -v sudo >/dev/null; then sudo_cmd="sudo"; fi
+            fi
+            if [ "$(id -u)" = 0 ] || [ -n "$sudo_cmd" ]; then
+                if printf '%s\n%s\n' "# Medal input overlay: let the active desktop user read input devices" "$rule" | $sudo_cmd tee "$file" >/dev/null 2>&1; then
+                    $sudo_cmd udevadm control --reload-rules >/dev/null 2>&1 || true
+                    $sudo_cmd udevadm trigger --subsystem-match=input >/dev/null 2>&1 || true
+                    echo "Installed $file for Medal's recording overlay."
+                    return 0
+                fi
+                # fallback when the udev rule couldn't be installed
+                if command -v usermod >/dev/null && $sudo_cmd usermod -aG input "$USER" >/dev/null 2>&1; then
+                    echo "Added $USER to the input group for Medal's recording overlay. Log out and back in (or reboot)."
+                    return 0
+                fi
+            fi
+            echo "Couldn't set up input permission automatically."
+            ;;
+    esac
+    echo "Medal's recording overlay can't read keyboard, mouse or controller input yet. Allow it with this udev rule (recommended):"
+    echo "    echo '$rule' | sudo tee $file"
+    echo "    sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=input"
+    echo "Or add your user to the input group (sudo usermod -aG input \"$USER\") and log out and back in."
+}
+if [ "$update" = 0 ] && [ -z "${MEDALTV_INPUT_ASKED:-}" ]; then setup_input_permission; fi
+
 # --- what is the newest release? ---
 mkdir -p "$DATA" "$CACHE"
 # --- Medal's clip sound: Windows' recorder plays it, so it comes with that recorder, not with Medal. recorder.js plays
@@ -303,7 +392,21 @@ mkdir -p "$new/resources/app"
 cp "$here/loader.js" "$new/resources/app/index.js"
 cp "$here/recorder.js" "$new/resources/app/recorder.js"
 cp "$here/portal.js" "$new/resources/app/portal.js"
+cp "$here/overlay.js" "$new/resources/app/overlay.js"
+cp "$here/overlay-input.js" "$new/resources/app/overlay-input.js"
+cp "$here/camera-overlay.js" "$new/resources/app/camera-overlay.js"
 echo '{"name":"Medal","productName":"Medal","main":"index.js"}' > "$new/resources/app/package.json"
+# gpu-screen-recorder plugin for the recording overlay: build from source with cc, else take the shipped x86_64 build
+plugin_out=$new/resources/app/overlay-plugin.so
+if command -v cc >/dev/null && cc -shared -fPIC -O2 "$here/overlay-plugin.c" -o "$plugin_out" -ldl 2>/dev/null; then
+    :
+elif [ -f "$here/overlay-plugin-x86_64.so" ]; then
+    rm -f "$plugin_out"
+    cp "$here/overlay-plugin-x86_64.so" "$plugin_out"
+else
+    rm -f "$plugin_out"
+    echo "WARNING: couldn't build Medal's overlay plugin (no cc and no prebuilt); the recording overlay won't be available" >&2
+fi
 
 # Medal's sqlite driver is better-sqlite3 (N-API, not tied to an Electron version). Medal looks in the
 # asar first, then in resources/medal-core/lib, a plain folder, where the Linux build goes.
