@@ -14,7 +14,7 @@ import urllib.parse
 import zipfile
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-FILES = "install.sh medalpkg.py loader.js recorder.js portal.js logs.py".split()
+FILES = "install.sh medalpkg.py loader.js recorder.js portal.js logs.py session-recording.js overlay.js overlay-input.js overlay-plugin.c overlay-plugin-x86_64.so".split()
 FEED = "https://cdn.medal.tv/production/electron"
 APPROVED = "https://raw.githubusercontent.com/Dave-Swagten/Medaltv-Linux/medal-approved/approved.json"
 OLD, MID, NEW = "2651.1.1", "2652.1.1", "2653.1.1"
@@ -136,6 +136,12 @@ class Install(unittest.TestCase):
         self.assertEqual(self.medal(), MID)
         self.assertEqual(self.read("installed").split()[0], MID)
         self.assertIn(f"Medal {NEW} is out; staying on {MID} until it's checked", out)
+        self.assertNotIn("Allow Medal to read input devices", out, "updates never prompt for input permission")
+        for f in ("session-recording.js", "overlay.js", "overlay-input.js", "overlay-plugin.so"):
+            path = f"{self.data}/app/resources/app/{f}"
+            self.assertTrue(os.path.isfile(path), f"{f} is installed")
+        with open(f"{self.data}/app/resources/app/overlay-plugin.so", "rb") as f:
+            self.assertEqual(f.read(4), b"\x7fELF", "the overlay plugin is built or the prebuilt fallback copied")
 
     def test_a_newly_approved_version_installs_and_keeps_the_one_before(self):
         self.feed(MID, NEW)

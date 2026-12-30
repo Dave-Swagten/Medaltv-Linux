@@ -170,12 +170,13 @@ or in an older `hyprland.conf`:
 bind = , F8, global, medal:clip-30-F8
 ```
 
-The name has the key in it, so change the bind when you change the hotkey in Medal.
+The name has the key in it, so change the bind when you change the hotkey in Medal. The long recording hotkey's
+name is `session-ALT_F7` (or its changed keys instead of `ALT_F7`).
 
 ### Not supported yet
 
 - Medal's in-game overlay (the clip sound you picked plays instead)
-- Long recordings, bookmarks and screenshots
+- Bookmarks and screenshots
 - Mouse-button hotkeys
 
 ## 🔄 Updates

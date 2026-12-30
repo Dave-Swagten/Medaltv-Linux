@@ -20,6 +20,9 @@
 // gpu-screen-recorder is the one on PATH, or else the Flathub app (install.sh installs one of them).
 // NO_RECORDER=1 (Medal's own switch) turns all this off.
 
+const overlay = require("./overlay.js");
+const session = require("./session-recording.js");
+
 const HOOK = "__medalLinuxRecorder";
 const SCREEN_RECORDING = "1b7CpvXVSuB"; // Medal's "Screen Recording" game category
 const GSR_FLATPAK = "com.dec05eba.gpu_screen_recorder";
@@ -697,7 +700,7 @@ function heldModifiers(input) {
 const CODECS = { H264: "h264", H265: "hevc", HEVC: "hevc", AV1: "av1" };
 
 /** gpu-screen-recorder replay-mode arguments for Medal's recording settings and the gpu-screen-recorder options */
-function gsrArgs(settings, options, { outputDir, ipcSocket, monitors: list = [], audio = null, gameWindow = null }) {
+function gsrArgs(settings, options, { outputDir, ipcSocket, monitors: list = [], audio = null, gameWindow = null, plugin = null, sessionDir = null }) {
     const o = gsrOptions(options);
     const fps = Number(settings.TargetFPS) > 0 ? Math.round(Number(settings.TargetFPS)) : 60;
     const mbps = Number(settings.Bitrate) > 0 ? Number(settings.Bitrate) : 10; // Medal's Bitrate is in Mbps
@@ -731,7 +734,9 @@ function gsrArgs(settings, options, { outputDir, ipcSocket, monitors: list = [],
         "-cursor", settings.ShowCursor === false ? "no" : "yes",
         "-v", "no",
         "-fallback-cpu-encoding", "yes",
+        ...(plugin ? ["-p", plugin] : []),
         "-ipc", ipcSocket,
+        ...(sessionDir ? ["-ro", sessionDir] : []),
         "-o", outputDir,
     ];
 }
@@ -790,6 +795,8 @@ const SEARCH_ROWS = [
         ["desktop", "record desktop", "desktop recording", "always record", "only record games", "only games", "game launch", "record on game launch",
             "screen recording on app start", "record when no game", "game capture", "window capture", "record window", "only game", "game screen",
             "hide notifications", "share app", "game window", "pick window"]],
+    ["Recorder Settings", "linux-full-session", "Long recording", "Automatically record full game sessions, and how much to record",
+        ["long recording", "session", "full session", "full session recording", "game session", "record session", "auto record", "segment toggle"]],
     ["Recorder Settings", "linux-monitor", "Monitor", "The monitor Medal records", ["screen", "display", "capture source", "record screen"]],
     ["Recorder Settings", "linux-games", "Game detection", "Games Medal finds, and programs you add as games",
         ["add a running program", "add game", "game not detected", "waiting for game", "Wine", "Proton", "Lutris", "Heroic", "Bottles", "Steam"]],
@@ -801,6 +808,8 @@ const SEARCH_ROWS = [
     ["Audio", "linux-audio-input", "Microphone", "The microphone recorded in your clips", ["mic", "input", "voice"]],
     ["Audio", "linux-audio-separate-tracks", "Separate Audio Tracks", "Your microphone and what you hear on tracks of their own",
         ["tracks", "multitrack", "mute microphone"]],
+    ["Input overlay", "linux-overlay-enabled", "Input overlay", "Show your keyboard, mouse or DualSense controller inputs in your clips",
+        ["keyboard overlay", "controller overlay", "dualsense overlay", "mouse overlay", "keystrokes", "show keys", "show input", "input overlay", "overlay"]],
 ];
 const searchEntries = () => SEARCH_ROWS.map(([section, anchorId, label, description, keywords]) => ({
     id: `${RECORDING_PATH}#${anchorId}`, path: RECORDING_PATH, anchorId, kind: "row", parentLabels: [RECORDING_LABEL, section],
@@ -896,9 +905,20 @@ const PENGUIN = '<g fill="none" stroke="currentColor" stroke-width="3" stroke-li
 /** The chunk with Medal's Recording Mode (its bundler names a chunk after any one of the modules in it) */
 const MODES_CHUNK = "renderer-help-tooltip.js";
 
+/**
+ * The Recording Mode chunk's "How much to record" component (Medal's Capture Limit by Time/noLimit controls) is
+ * internal to it. Export it too, so Linux Recording's long recording settings use Medal's own controls.
+ */
+function exportHelpTooltip(code) {
+    const exp = code.match(/export\{(\w+) as t\}/);
+    const capture = code.match(/\.FULL_SESSION&&!\w+&&\(0,\w+\.jsx\)\("div",\{className:"ml-8",children:\(0,\w+\.jsx\)\((\w+),\{\}\)\}\)/);
+    if (!exp || !capture || exp[1] === capture[1]) return code;
+    return code.replace(exp[0], `export{${exp[1]} as t,${capture[1]} as u}`);
+}
+
 const UI_PATCHES = {
     [`chunks/${MODES_CHUNK}`]: [
-        ["no whole-session recording", /!\w+&&(\(0,\w+\.jsx\)\(\w+,\{value:\w+\.FULL_SESSION)/, "!1&&$1"],
+        ["export How much to record", exportHelpTooltip],
     ],
     "chunks/renderer-RecorderSettings.js": [
         ["sections only on the Recording page", barePage],
@@ -938,18 +958,16 @@ const UI_PATCHES = {
     ],
     "chunks/renderer-CaptureHotkeys.js": [
         ["the Recording page", recordingPage],
-        ["only Clip in Add Hotkey", /(,\w+=\w+\?(\w+)\.filter\(\w+=>!\w+\.has\(\w+\)\):\2)(,\w+=\w+=>\{const \w+=\w+===(\w+)\.CLIP\?)/,
-            "$1.filter(x=>x===$4.CLIP)$3"],
+        ["only Clip and Long Recording in Add Hotkey", /(,\w+=\w+\?(\w+)\.filter\(\w+=>!\w+\.has\(\w+\)\):\2)(,\w+=\w+=>\{const \w+=\w+===(\w+)\.CLIP\?)/,
+            "$1.filter(x=>x===$4.CLIP||x===$4.SEGMENT_TOGGLE)$3"],
     ],
     "renderer.min.js": [
         ["no Auto Clip in the top bar", /(=\(\{category:\w+,gameModeId:\w+,recorderMode:\w+\}\)=>\{)(const\[\w+,\w+\]=\(0,\w+\.useState\)\(!1\),\{value:\w+\}=\w+\(\w+\.ICYMIEnabled\))/,
             "$1return null;$2"],
-        ["no Long Recording in the top bar", /(=\(\{category:\w+,recorderMode:\w+\}\)=>\{)(const\[\w+,\w+\]=\(0,\w+\.useState\)\(!1\),\{sessionHotkey:)/,
-            "$1return null;$2"],
-        // hotkeys: only clips (no long recording, bookmarks or screenshots), everywhere Medal lists them (the settings
-        // page, the top bar), and only Clip in Add Hotkey (renderer-CaptureHotkeys.js)
-        ["only clip hotkeys", /(=\(\)=>\{const\{value:(\w+)\}=\w+\(\w+\.Hotkeys\);return Array\.isArray\(\2\)\?)\2(:\w+\})/,
-            '$1$2.filter(h=>String(h?.action).startsWith("clip"))$3'],
+        // hotkeys: clips and long recordings (no bookmarks or screenshots), everywhere Medal lists them (the
+        // settings page, the top bar), and only Clip or Long Recording in Add Hotkey (renderer-CaptureHotkeys.js)
+        ["clip and long recording hotkeys", /(=\(\)=>\{const\{value:(\w+)\}=\w+\(\w+\.Hotkeys\);return Array\.isArray\(\2\)\?)\2(:\w+\})/,
+            '$1$2.filter(h=>/^(clip|segment_toggle)(;|$)/.test(String(h?.action)))$3'],
         ["search results on Linux Recording", searchResults],
         // as Medal hides its developer settings from search: a condition that's never met (a row's section is the
         // last of its parent labels)
@@ -963,7 +981,7 @@ const UI_PATCHES = {
         ["Linux OS Settings' title and description", /(path:"\/settings\/windows-os-settings",label:\w+\(\{id:)"windows-os-settings",defaultMessage:\[\{type:0,value:"Windows OS Settings"\}\]\}\),description:\w+\(\{id:"manage-windows-os-settings-header-description-v2",defaultMessage:\[[^\]]*\]\}\]\}\)/,
             (m, head) => `${head}"linux-os-settings",defaultMessage:[{type:0,value:"Linux OS Settings"}]}),description:${m.match(/description:(\w+)\(/)[1]}({id:"linux-os-settings-description",defaultMessage:[{type:0,value:"How Medal starts and runs on your Linux desktop."}]})`],
         ["hidden rows", hideIds(["voice-clipping", "screen-recording-on-app-start", "switch-to-game-recording-on-game-launch",
-            "bookmark-saved", "screenshot-saved", "session-started-and-stopped", "auto-clipping-sound-alerts"])],
+            "bookmark-saved", "screenshot-saved", "auto-clipping-sound-alerts"])],
     ],
     // Advanced: Windows' capture modes, an aspect ratio gpu-screen-recorder doesn't take, clip names from game events
     // (the Linux recorder sends none) and Medal's game SDK. Their rows render nothing (as Medal's own CFR row can), so
@@ -1016,7 +1034,39 @@ function audioPage(code) {
             "Also saves what you hear and your microphone on tracks of their own, so you can mute or turn down either one in Medal's editor. Players play the mixed track.",
             x(Handler, `{children:${x(Switch, `{checked:o.values.separateTracks,onCheckedChange:v=>change("separateTracks",v)}`)}}`))
         + `]})};`;
-    return component + code.replace(end, `,(0,${J}.jsx)(__medalLinuxAudio,{})]});export{`);
+    // Input overlay: keyboard/mouse/DualSense artwork baked into clips by the recorder, settings from recorder.json
+    const pickOverlay = (id, title, desc, key, list, numeric = false) => setting(id, title, desc,
+        x(Handler, `{children:d=>(0,${J}.jsxs)(${Select},{value:String(o.values.${key}),onValueChange:v=>change("${key}",${numeric ? "Number(v)" : "v"}),children:[`
+            + x(Trigger, `{"aria-labelledby":d,className:"w-56",children:${x(Value, `{children:(o.${list}.find(c=>String(c.value)===String(o.values.${key}))||{label:String(o.values.${key})}).label}`)}}`)
+            + `,${x(Content, `{children:o.${list}.map(c=>${x(Item, "{value:String(c.value),children:c.label},c.value")})}`)}]})}`));
+    const posRow = setting("linux-overlay-position", "Position", "Which corner of your clips the overlay is in.",
+        x(Handler, `{children:(0,${J}.jsx)("div",{className:"grid grid-cols-2 gap-1.5",role:"group","aria-label":"Overlay position",children:o.positions.map(p=>`
+            + `(0,${J}.jsx)("button",{type:"button",onClick:()=>change("position",p.value),"aria-pressed":o.values.position===p.value,title:p.label,`
+            + `className:"h-9 w-20 rounded-md border text-xs "+(o.values.position===p.value?"border-success-500 bg-success-500/20 text-foreground-0":"border-stroke-0/16 text-foreground-300 hover:border-stroke-0/32"),children:p.label},p.value))})}`));
+    const previewBox = x('"div"', `{className:"flex flex-col gap-2 rounded-lg bg-neutral-0/4 p-4",children:[`
+        + x('"span"', '{className:"text-sm font-medium text-foreground-0",children:"Preview"}')
+        + `,o.previews&&o.previews[o.values.layout]&&${x('"img"', '{src:o.previews[o.values.layout],alt:"",className:"max-h-32 w-auto self-start rounded-md",style:{maxWidth:"100%"}}')}`
+        + `,${x('"span"', '{className:"text-xs text-foreground-300",children:"The overlay is drawn into clips while Medal records."}')}]}`);
+    const noticeBox = (message, detail) => x('"div"', `{className:"flex flex-col gap-1 rounded-lg bg-danger-500/10 p-4 text-sm text-danger-300",children:[`
+        + x('"span"', `{className:"font-medium",children:${message}}`)
+        + (detail ? `,${x('"span"', `{className:"whitespace-pre-wrap text-xs text-foreground-300",children:${detail}}`)}` : "")
+        + `]}`);
+    const notices = [
+        `!o.pluginAvailable&&${noticeBox(JSON.stringify("The overlay plugin isn't installed. Run install.sh again."), null)}`,
+        `o.permission&&!o.permission.ok&&${noticeBox("o.permission.message", "o.permission.manual")}`,
+        `o.error&&${noticeBox('"Overlay error: "+o.error', null)}`,
+    ];
+    const overlayComponent = `var __medalLinuxOverlay=()=>{const[o,setO]=${R}.useState(null);${loadOptions(R, "linuxOverlayOptions", "medal-linux-overlay")}`
+        + `if(!o)return null;const change=(k,v)=>{setO({...o,values:{...o.values,[k]:v}});MedalIPC.sendRecorderWSRequest("linuxSetOverlayOption",{key:k,value:v}).then(r=>r&&setO(r))};`
+        + `return(0,${J}.jsxs)(${Section},{id:"linux-overlay",header:${x(Header, '{children:"Input overlay"}')},children:[`
+        + setting("linux-overlay-enabled", "Input overlay", "Show your keyboard, mouse or DualSense controller inputs in your clips.",
+            x(Handler, `{children:${x(Switch, '{checked:o.values.enabled,onCheckedChange:v=>change("enabled",v)}')}}`)) + ","
+        + pickOverlay("linux-overlay-layout", "Layout", "Which keys or controller the overlay shows.", "layout", "layouts") + ","
+        + posRow + ","
+        + pickOverlay("linux-overlay-size", "Size", "The overlay's height, as a percentage of your video's height.", "heightPercent", "sizes", true) + ","
+        + previewBox + "," + notices.join(",")
+        + `]})};`;
+    return component + overlayComponent + code.replace(end, `,(0,${J}.jsx)(__medalLinuxAudio,{}),(0,${J}.jsx)(__medalLinuxOverlay,{})]});export{`);
 }
 
 /**
@@ -1073,7 +1123,7 @@ function statusMenu(code) {
         + `var __medalLinuxCapture=()=>{const[o,setO]=${R}.useState(null);${DESKTOP_SYNC(R)}`
         + `${R}.useEffect(()=>{const t=setInterval(()=>MedalIPC.sendRecorderWSRequest("linuxRecorderOptions",{}).then(r=>r&&setO(r)),5000);return()=>clearInterval(t)},[]);`
         + `if(!o)return null;if(!o.values.gameOnly)return ${x("__medalLinuxMonitor", "{}")};const g=o.values.gameWindow,p=o.values.playing;`
-        + `return ${rowOf("game-filled", "Game window", muted('g?p+" \\u00b7 \\u201c"+g.title+"\\u201d":p?"Pick "+p+"\\u2019s window":"No game running"'))}};` : "";
+        + `return ${rowOf("game-filled", "Game window", muted('g?p+" \\u00b7 \\u201c"+g.title+"\\u201d":p?"Pick "+p+"\u2019s window":"No game running"'))}};` : "";
     // "Add a running program": opens Game detection on Linux Recording with its list of running programs
     const addProgram = `var __medalLinuxAddProgram=({onClose})=>(0,${J}.jsxs)("button",{type:"button",onClick:()=>{globalThis.__medalLinuxOpenAdd=!0;`
         + `dispatchEvent(new Event("medal-linux-add-program"));${OPEN_SECTION("linux-games")};onClose?.()},`
@@ -1219,26 +1269,37 @@ function importOf(code, local) {
 function recorderModesPage(code, chunk = medalChunk) {
     const end = /\(0,(\w+)\.jsx\)\(([\w$]+),\{\}\)\]\}\);export\{/;
     const react = code.match(/\(0,(\w+)\.useMemo\)/);
-    // Medal's settings row, as its own switch rows on this page use it
+    // Medal's settings row, as its own switch rows on this page use it, and the Switch it renders
     const row = code.match(/\(0,\w+\.jsx\)\((\w+),\{id:\w+\.anchorId,title:\(0,\w+\.jsx\)\((\w+),\{children:\(0,\w+\.jsx\)\(\w+,\{\.\.\.\w+\.label\}\)\}\),description:\(0,\w+\.jsx\)\((\w+),\{children:\(0,\w+\.jsx\)\(\w+,\{\.\.\.\w+\.description\}\)\}\),handler:\(0,\w+\.jsx\)\((\w+),\{className:"flex items-center gap-3",children:/);
+    const Switch = code.match(/\(0,\w+\.jsx\)\((\w+),\{checked:/)?.[1];
+    const helpImport = code.match(/import\{([^}]*)\}from"\.\/renderer-help-tooltip\.js"/);
     const J = code.match(end)?.[1];
     const Modes = importAlias(code, MODES_CHUNK, "t"), Button = buttonAlias(code);
     // Medal's useSetting and the names of its settings, as the page's game switching uses them
     const [, UseSetting, Settings] = code.match(/=([\w$]+)\(([\w$]+)\.GameSwitchHotkeyEnabled\)/) ?? [];
-    if (!J || !react || !row || !Modes || !UseSetting || !Settings || !Button) return code;
+    if (!J || !react || !row || !Switch || !helpImport || !Modes || !UseSetting || !Settings || !Button) return code;
     const place = `(0,${J}.jsx)(${Modes},{})`;
     if (code.split(place).length !== 2) return code;
     const modes = chunk(MODES_CHUNK);
     const group = importOf(modes, modes.match(/\(([\w$]+),\{name:"recording-mode"/)?.[1]);
     if (!group || !exportNames(chunk("renderer-SettingRadioItem.js")).has("t")) return code;
-    const [, R] = react, [, Row, Title, Desc, Handler] = row;
+    const [, R] = react;
     const x = (type, props) => `(0,${J}.jsx)(${type},${props})`, xs = (type, props) => `(0,${J}.jsxs)(${type},${props})`;
     const button = (variant, onClick, label) => x(Button, `{variant:"${variant}",size:"sm",onClick:${onClick},children:${label}}`);
-    const send = (key, then = "r=>r&&setO(r)") => `()=>MedalIPC.sendRecorderWSRequest("linuxSetRecorderOption",{key:"${key}",value:!0}).then(${then})`;
     const radio = (value, label, description) => x("__mlRadio", `{value:"${value}",label:${label},description:${description}}`);
     const note = xs('"div"', `{className:"flex items-center gap-3 rounded-lg bg-neutral-0/4 p-3",children:[`
         + `${x('"span"', `{className:"text-sm text-foreground-300",children:${JSON.stringify(DESKTOP_OFF_NOTE)}}`)},`
         + `${x('"div"', `{className:"ml-auto shrink-0",children:${button("secondary", '()=>document.getElementById("linux-games")?.scrollIntoView({behavior:"smooth",block:"start"})', '"Game detection"')}}`)}]}`);
+    // Long recording (Medal's FullSessionMode) and Medal's own "How much to record" (RecordingCaptureLimit/Hours).
+    // The capture limit component is exported from the Recording Mode chunk (exportHelpTooltip).
+    const sessionRow = xs('"div"', `{id:"linux-full-session",className:"flex items-center justify-between gap-4 rounded-lg bg-neutral-0/4 p-3",children:[`
+        + `${xs('"div"', `{className:"flex min-w-0 flex-col gap-0.5",children:[`
+            + `${x('"span"', '{className:"text-sm font-medium text-foreground-0",children:"Automatically record game sessions"}')},`
+            + `${x('"span"', '{className:"text-xs text-foreground-300",children:"Start a long recording when a game starts and save it when the game ends. Clip hotkeys still work while it records."}')}]}`)},`
+        + `${x(Switch, "{checked:o.values.fullSession,onCheckedChange:setSession}")}]}`);
+    const captureLimit = xs('"div"', `{id:"linux-capture-limit",className:"flex flex-col gap-3",children:[`
+        + `${x('"span"', '{className:"text-sm font-medium text-foreground-0",children:"Long recordings"}')},`
+        + `${x("__mlCaptureLimit", "{}")}]}`);
     const component = `import{${group[0]} as __mlFieldset}from"${group[1]}";import{t as __mlRadio}from"./renderer-SettingRadioItem.js";`
         // (outside the component, whose own variables could have the same short names)
         + `var __medalLinuxRecording=()=>${UseSetting}(${Settings}.RecordingEnabled);`
@@ -1248,13 +1309,15 @@ function recorderModesPage(code, chunk = medalChunk) {
         + `const change=v=>{if(v===mode)return;if(v==="OFF")return setRec(!1);if(rec===!1)setRec(!0);if((v==="DESKTOP")===(o.values.recordDesktop!==!1))return;`
         + `const d=v==="DESKTOP";setO({...o,values:{...o.values,recordDesktop:d,gameOnly:game&&!d}});`
         + `MedalIPC.sendRecorderWSRequest("linuxSetRecorderOption",{key:"recordDesktop",value:d}).then(r=>{r&&setO(r);dispatchEvent(new Event("medal-linux-record-desktop"))})};`
+        + `const setSession=v=>{setO({...o,values:{...o.values,fullSession:v}});MedalIPC.sendRecorderWSRequest("linuxSetRecorderOption",{key:"fullSession",value:v}).then(r=>r&&setO(r))};`
         + `return ${xs('"div"', `{id:"linux-recording-mode",className:"flex flex-col gap-4",children:[`
             + `${xs("__mlFieldset", `{name:"recording-mode",value:mode,className:"gap-4",onValueChange:change,children:[`
                 + `${radio("DESKTOP", '"Record desktop"', '"Your whole monitor, all the time."')},`
                 + `${radio("GAME", 'game?"Only record the game":"Only while playing"', `game?"Just the game\u2019s window while you play. You pick it once per game.":"Your monitor, only while a game Medal detects is running."`)},`
                 + `${radio("OFF", '"Recording off"', '"Nothing is recorded, so you can\u2019t clip."')}]}`)},`
-            + `mode==="GAME"&&${note}]}`)}};`;
-    return component + code.replace(place, x("__medalLinuxModes", "{}"));
+            + `mode==="GAME"&&${note},mode!=="OFF"&&${sessionRow},mode!=="OFF"&&${captureLimit}]}`)}};`;
+    const imported = code.replace(helpImport[0], `import{${helpImport[1]},u as __mlCaptureLimit}from"./renderer-help-tooltip.js"`);
+    return component + imported.replace(place, x("__medalLinuxModes", "{}"));
 }
 
 /**
@@ -1476,6 +1539,14 @@ function install() {
         fs.writeFileSync(optionsFile, JSON.stringify(options, null, 4) + "\n");
     };
     let fields = GSR_FIELDS, screens = [], devices = null;
+    // Input overlay (keyboard/mouse/DualSense): settings here, input read in Medal's main process, baked in by the
+    // gpu-screen-recorder plugin; see overlay.js and overlay-plugin.c
+    const overlayDir = path.join(path.dirname(optionsFile), "overlay");
+    const overlayPlugin = path.join(__dirname, "overlay-plugin.so");
+    const overlayAsar = process.env.MEDALTV_OVERLAY_ASAR || path.join(__dirname, "..", "_app.asar");
+    const overlayController = overlay.createOverlay({ BrowserWindow, app, dir: overlayDir, pluginPath: overlayPlugin, asarPath: overlayAsar, log, warn });
+    overlayController.setOptions(options);
+    let warnedOverlayPlugin = false, overlayPluginFailed = false;
     const wayland = process.env.XDG_SESSION_TYPE === "wayland" || !!process.env.WAYLAND_DISPLAY;
     // Only record the game (Wayland): the game's window through the desktop's screen-sharing portal, one restore token
     // per game, so the desktop asks for each game's window once
@@ -1554,11 +1625,296 @@ function install() {
     // "screen", and be replaced a moment later
     let devicesFound = false;
 
+    // Long/session recordings: gpu-screen-recorder records continuously during replay (-ro), started and stopped over
+    // its IPC socket; clip hotkeys keep saving from the replay buffer. Sessions are Medal content rows of clipType
+    // "session" (see session-recording.js).
+    let activeSession = null, startingSession = null, sessionEnding = null, gsrIpcId = 0;
+    let lastFullSession = null, lastScreenCapture = null;
+    const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const sessionOutputDir = () => path.join(medal.ClipFolder, "Clips", "Screen Recording");
+    function videoEntries(dir) {
+        let out = [];
+        try {
+            for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+                if (!e.isFile()) continue;
+                let mtimeMs = 0;
+                try { mtimeMs = fs.statSync(path.join(dir, e.name)).mtimeMs; } catch {}
+                out.push({ name: e.name, mtimeMs });
+            }
+        } catch {}
+        return out;
+    }
+    async function waitForSessionFile(dir, before, timeoutMs = 8000) {
+        const until = Date.now() + timeoutMs;
+        for (;;) {
+            const name = session.newRecordingFile(before, videoEntries(dir));
+            if (name && fs.existsSync(path.join(dir, name))) return path.join(dir, name);
+            if (Date.now() >= until) return "";
+            await sleep(100);
+        }
+    }
+
+    /**
+     * A request to gpu-screen-recorder's IPC socket: resolves with its `data` (stop / save-replay /
+     * stop-replay-recording reply with the saved file's path). connectWaitMs retries connecting while a just-started
+     * recorder is still creating its socket.
+     */
+    function gsrRequest(name, data, { timeoutMs = 60000, connectWaitMs = 0 } = {}) {
+        const deadline = Date.now() + connectWaitMs;
+        const attempt = () => new Promise((resolve, reject) => {
+            if (!gsr || !ipcSocket) return reject(Object.assign(new Error("not recording"), { code: "NOT_RECORDING" }));
+            const sock = net.createConnection(ipcSocket);
+            let buf = "", connected = false, done = false, timer = null;
+            const finish = (fn, value) => {
+                if (done) return;
+                done = true;
+                clearTimeout(timer);
+                sock.destroy();
+                fn(value);
+            };
+            timer = setTimeout(() => finish(reject, new Error("gpu-screen-recorder did not answer")), timeoutMs);
+            sock.on("connect", () => {
+                connected = true;
+                const msg = { id: ++gsrIpcId, name };
+                if (data !== undefined) msg.data = data;
+                sock.write(JSON.stringify(msg) + "\n");
+            });
+            sock.on("data", d => {
+                buf += d;
+                if (!buf.includes("\n")) return;
+                try {
+                    const r = JSON.parse(buf.split("\n")[0]);
+                    r.result === "ok" ? finish(resolve, r.data) : finish(reject, new Error(r.data || `${name} failed`));
+                } catch (e) { finish(reject, e); }
+            });
+            sock.on("error", e => {
+                if (!connected) e.beforeConnect = true;
+                finish(reject, e);
+            });
+        });
+        const loop = async () => {
+            try { return await attempt(); } catch (e) {
+                const retry = connectWaitMs > 0 && Date.now() < deadline && gsr && (e.beforeConnect || e.code === "ENOENT"
+                    || e.code === "ECONNREFUSED" || e.code === "ENOTSOCK" || e.code === "EAGAIN");
+                if (!retry) throw e;
+                await sleep(100);
+                return loop();
+            }
+        };
+        return loop();
+    }
+
+    /** Session alerts: Medal's SessionToggleSoundAlerts, with the clip sound (the only sound installer fetches) */
+    async function sessionSound() {
+        const [all, enabled, sound, custom] = await Promise.all(
+            ["GlobalSoundAlerts", "SessionToggleSoundAlerts", "ClipSound", "ClipSoundPath"].map(setting));
+        if (all === false || enabled === false) return;
+        await playSound(soundFile(sound, custom));
+    }
+
+    function sessionFailed(e) {
+        warn("long recording:", e?.message ?? e);
+    }
+
+    /** Starts a long recording for the current game (or Screen Recording), if gpu-screen-recorder and Medal are ready */
+    async function startSession({ triggerType = "Hotkey", source = "manual", categoryId = null, categoryName = null } = {}) {
+        if (!ws || !medal.ClipFolder || !recording()) return false;
+        if (sessionEnding) await sessionEnding.catch(() => {});
+        if (activeSession || startingSession || !gsr || !recording()) return false;
+        const gameAtStart = game;
+        const gameSessionId = gameAtStart?.sessionId ?? null;
+        if (triggerType === "Automatic" && source === "full-session" && !gameAtStart) return false;
+        const startedAt = Date.now(), uuid = randomUUID();
+        const dir = sessionOutputDir();
+        fs.mkdirSync(dir, { recursive: true });
+        const before = new Set(videoEntries(dir).map(e => e.name));
+        const run = (async () => {
+            let file = "";
+            try {
+                await gsrRequest("start-replay-recording", undefined, { timeoutMs: 10000, connectWaitMs: 10000 });
+                file = await waitForSessionFile(dir, before, 8000);
+                if (!file) throw new Error("gpu-screen-recorder did not create the recording file");
+                if (triggerType === "Automatic" && gameSessionId && game?.sessionId !== gameSessionId) {
+                    const saved = await gsrRequest("stop-replay-recording", undefined, { timeoutMs: 30000 }).catch(() => "");
+                    if (saved) fs.rmSync(saved, { force: true });
+                    return false;
+                }
+                const s = {
+                    uuid, file, startedAt, tracks: gsrTracks, gameSessionId, categoryId, categoryName,
+                    triggerType, source, auto: triggerType === "Automatic" && source === "full-session",
+                    ending: false, timer: null,
+                };
+                activeSession = s;
+                startSessionTimer(s);
+                log(`long recording started (${triggerType.toLowerCase()}): ${file}`);
+                sessionSound().catch(() => {});
+                try {
+                    await call("contentCreate", session.sessionCreatePayload({
+                        uuid, file, game: gameAtStart, categoryId, categoryName, startedAt, triggerType,
+                        processName: gameAtStart?.processName ?? null,
+                    }));
+                } catch (e) {
+                    warn("could not add the long recording to Medal's library:", e.message);
+                }
+                return true;
+            } catch (e) {
+                if (activeSession && activeSession.uuid === uuid) {
+                    clearInterval(activeSession.timer);
+                    activeSession = null;
+                }
+                if (file) {
+                    const saved = await gsrRequest("stop-replay-recording", undefined, { timeoutMs: 30000 }).catch(() => "");
+                    if (saved) fs.rmSync(saved, { force: true });
+                }
+                throw e;
+            }
+        })();
+        startingSession = run;
+        try { return await run; }
+        finally { if (startingSession === run) startingSession = null; }
+    }
+
+    function startSessionTimer(s) {
+        let lastDuration = 0;
+        s.timer = setInterval(() => {
+            if (activeSession !== s || s.ending) return;
+            const now = Date.now(), elapsed = Math.round((now - s.startedAt) / 1000);
+            const limit = session.captureLimitSeconds(medal);
+            if (session.limitReached(s.startedAt, now, limit)) {
+                log(`long recording reached its capture limit (${Math.round(limit / 60)} min); saving it`);
+                stopSession("limit").catch(sessionFailed);
+                return;
+            }
+            if (s.uuid && elapsed - lastDuration >= 5 && ws?.readyState === WebSocket.OPEN) {
+                lastDuration = elapsed;
+                call("contentUpdateDuration", session.sessionDurationPayload(s.file, elapsed)).catch(() => {});
+            }
+        }, 1000);
+        s.timer.unref?.();
+    }
+
+    /** Stops the active long recording, saving its file and finalizing it in Medal's library */
+    async function stopSession(reason = "hotkey") {
+        if (startingSession) await startingSession.catch(() => {});
+        const s = activeSession;
+        if (!s || s.ending) return false;
+        s.ending = true;
+        clearInterval(s.timer);
+        const elapsed = Math.max(1, Math.round((Date.now() - s.startedAt) / 1000));
+        log(`stopping long recording (${reason}): ${s.file}`);
+        try {
+            let saved = "";
+            try {
+                if (gsr) saved = await gsrRequest("stop-replay-recording", undefined, { timeoutMs: 300000 });
+            } catch (e) {
+                if (fs.existsSync(s.file) && fs.statSync(s.file).size > 0) {
+                    saved = s.file;
+                    warn("gpu-screen-recorder did not confirm saving the long recording:", e.message);
+                } else warn("could not stop the long recording:", e.message);
+            }
+            const file = saved || (fs.existsSync(s.file) ? s.file : "");
+            if (file) {
+                const fixed = await fixClip(file, { titles: s.tracks === TRACK_TITLES.length ? s.tracks : 0 });
+                if (fixed) log(`fixed long recording for Medal's editor: ${fixed}`);
+            }
+            if (s.uuid && ws?.readyState === WebSocket.OPEN) {
+                try {
+                    if (file && fs.existsSync(file)) {
+                        await call("contentUpdateDuration", session.sessionDurationPayload(file, elapsed)).catch(() => {});
+                        await call("contentUpdate", session.sessionFinalizePayload(s.uuid, elapsed));
+                    } else await call("contentFailed", { uuid: s.uuid, errorType: "ENCODING_ERROR" });
+                } catch (e) { warn("could not finalize the long recording in Medal:", e.message); }
+            }
+            sessionSound().catch(() => {});
+            return true;
+        } finally {
+            clearInterval(s.timer);
+            if (activeSession === s) activeSession = null;
+        }
+    }
+
+    /** A gpu-screen-recorder process died while its long recording was running: remove the unfinished library row */
+    function sessionLost(s, code, signal) {
+        clearInterval(s.timer);
+        if (activeSession === s) activeSession = null;
+        warn(`long recording interrupted (${signal ?? code}): ${s.file}`);
+        if (s.uuid && ws?.readyState === WebSocket.OPEN)
+            call("contentFailed", { uuid: s.uuid, errorType: "ENCODING_ERROR" }).catch(() => {});
+    }
+
+    /** Medal's long recording hotkey: start one, or save and stop the active one */
+    async function toggleSession(source = "Hotkey") {
+        if (startingSession || activeSession) {
+            try { await stopSession("hotkey"); } catch (e) { sessionFailed(e); }
+            return;
+        }
+        if (!recording()) {
+            log("long recording hotkey: not recording");
+            problemNotice("Not recording", "Medal only records while you play a game it detects. Choose Record desktop in Settings › Linux Recording to record anything.");
+            return;
+        }
+        try { await startSession({ triggerType: "Hotkey", source }); }
+        catch (e) {
+            sessionFailed(e);
+            problemNotice("Long recording not saved", `Medal couldn't start a long recording (${e.message}).`);
+        }
+    }
+
+    /** Medal's "Automatically record game sessions": start one when the game starts (and FullSessionMode is on) */
+    async function maybeAutoSession() {
+        if (sessionEnding) await sessionEnding.catch(() => {});
+        for (let tries = 0; tries < 50; tries++) {
+            const cfg = session.sessionConfig(medal);
+            if (!cfg.fullSession || !game || activeSession || startingSession || !recording()) return;
+            if (gsr) break;
+            await sleep(100);
+        }
+        const cfg = session.sessionConfig(medal);
+        if (!cfg.fullSession || !game || activeSession || startingSession || !recording() || !gsr) return;
+        try { await startSession({ triggerType: "Automatic", source: "full-session" }); }
+        catch (e) { sessionFailed(e); }
+    }
+
+    /** Medal's ScreenCaptureEnabled: Medal's desktop Screen Recording toggle starts/stops a recording */
+    async function screenCaptureSession() {
+        const cfg = session.sessionConfig(medal);
+        if (activeSession && activeSession.source === "screen-recording" && !cfg.screenCapture) {
+            await stopSession("screen-recording-stopped");
+            return;
+        }
+        if (!cfg.screenCapture || activeSession || startingSession || sessionEnding || !recording() || !gsr) return;
+        try {
+            await startSession({ triggerType: "Automatic", source: "screen-recording", categoryId: session.SCREEN_RECORDING_ID,
+                categoryName: "Screen Recording" });
+        } catch (e) { sessionFailed(e); }
+    }
+
+    /** Ends any active session before gpu-screen-recorder is restarted for different settings or capture */
+    function endSessionThen(reason, then) {
+        if (!activeSession && !startingSession) { then?.(); return; }
+        if (!sessionEnding) {
+            sessionEnding = stopSession(reason).catch(sessionFailed).finally(() => { sessionEnding = null; });
+        }
+        sessionEnding.then(() => then?.());
+    }
+    function restartGsr() {
+        if (sessionEnding) return;
+        if (activeSession || startingSession)
+            return void endSessionThen("restart", () => { stopGsrNow(); startGsr(); });
+        stopGsrNow();
+        startGsr();
+    }
+
     function startGsr() {
         // the clip hotkeys are bound while Medal records (a game starting, with only the game recorded)
         whenReady(registerHotkeys);
+        if (sessionEnding) return;
         if (!medal.ClipFolder || !devicesFound) return;
-        if (!recording()) return stopGsr();
+        if (!recording()) {
+            if (activeSession || startingSession)
+                return void endSessionThen("recording-stopped", () => { if (recording()) startGsr(); else stopGsrNow(); });
+            return stopGsrNow();
+        }
         const outputDir = path.join(medal.ClipFolder, "Clips", "Screen Recording");
         fs.mkdirSync(outputDir, { recursive: true });
         const how = gsrCommand();
@@ -1573,14 +1929,31 @@ function install() {
             gameWindow = gameWindowToken(windowGame);
             if (windowOpenIn !== windowGame.sessionId && fs.existsSync(gameWindow)) {
                 if (windowWaiting !== windowGame.sessionId) waitForWindow(windowGame, gameWindow);
-                return stopGsr();
+                if (activeSession || startingSession) return void endSessionThen("window-wait", () => stopGsrNow());
+                return stopGsrNow();
             }
         }
-        const args = [...how.pre, ...gsrArgs(medal, options, { outputDir, ipcSocket: socket, monitors: screens, audio: devices, gameWindow })];
-        if (gsr && gsrRunning === args.join("\0")) return;
-        stopGsr();
+        const overlayConf = overlay.overlayOptions(options);
+        const pluginOn = overlayConf.enabled && !overlayPluginFailed && overlayController.pluginAvailable();
+        if (overlayConf.enabled && !pluginOn && !warnedOverlayPlugin) {
+            warnedOverlayPlugin = true;
+            warn(`recording overlay: ${path.basename(overlayPlugin)} is missing; run install.sh again to build it`);
+        }
+        const gsrPre = [...how.pre];
+        if (pluginOn && how.cmd === "flatpak") gsrPre.splice(1, 0, `--env=MEDALTV_OVERLAY_DIR=${overlayDir}`);
+        const args = [...gsrPre, ...gsrArgs(medal, options, { outputDir, ipcSocket: socket, monitors: screens, audio: devices, gameWindow,
+            plugin: pluginOn ? overlayPlugin : null, sessionDir: outputDir })];
+        if (gsr && gsrRunning === args.join("\0")) {
+            if (pluginOn) overlayController.start(); else overlayController.stop();
+            return;
+        }
+        // a long recording can't continue while the recorder restarts: save it first, then start the new settings
+        if (activeSession || startingSession)
+            return void endSessionThen("settings-changed", () => { stopGsrNow(); startGsr(); });
+        stopGsrNow();
         // the one before still has the control socket: started now, the new one can't listen on it and quits
         if (stopping) return void stopping.then(() => { if (!gsr && !stopping) startGsr(); });
+        if (pluginOn) overlayController.start(); else overlayController.stop();
         gsrRunning = args.join("\0");
         gsrTracks = audioTracks(audioOptions(options, devices)).length;
         ipcSocket = socket;
@@ -1590,14 +1963,17 @@ function install() {
         // (Flatpak's sandbox then dies with it: --die-with-parent.)
         const withParent = onPath("setpriv") ? ["setpriv", "--pdeathsig", "INT", "--"] : [];
         const [cmd, ...cmdArgs] = [...withParent, how.cmd, ...args];
-        const child = spawn(cmd, cmdArgs, { stdio: ["ignore", "pipe", "pipe"] });
+        const usedPlugin = pluginOn;
+        const child = spawn(cmd, cmdArgs, { stdio: ["ignore", "pipe", "pipe"], env: pluginOn ? { ...process.env, MEDALTV_OVERLAY_DIR: overlayDir } : process.env });
         const startedAt = Date.now();
         gsr = child;
+        let pluginLoadFailed = false;
         if (windowGame) watchGameWindow(child, windowGame, gameWindow, startedAt);
         const out = d => String(d).trim().split("\n").forEach(l => {
             if (!l) return;
             log("gsr:", l);
             if (how.cmd === "flatpak" && /kms server died or never started/.test(l)) kmsFailed();
+            if (usedPlugin && /failed to load plugin|plugin.*fail|overlay plugin/i.test(l)) pluginLoadFailed = true;
             if (windowGame && /previous state: "streaming", new state: "paused"/.test(l)) windowPaused(child, windowGame);
         });
         child.stdout.on("data", out);
@@ -1605,8 +1981,15 @@ function install() {
         child.on("error", e => warn(`could not start ${how.cmd}: ${e.message}`));
         child.on("exit", (code, signal) => {
             if (gsr !== child) return;
+            const lost = activeSession && gsr === child ? activeSession : null;
             gsr = null;
             if (code === null && signal === null) return; // never started (the error above)
+            if (lost) sessionLost(lost, code, signal);
+            if (usedPlugin && code !== 0 && pluginLoadFailed && !overlayPluginFailed) {
+                overlayPluginFailed = true;
+                overlayController.stop();
+                warn("gpu-screen-recorder couldn't load Medal's overlay plugin; recording without the overlay");
+            }
             // the game's window, gone within moments: its share dialog was closed (or the desktop has no portal).
             // Starting again would ask again and again, so the monitor for the rest of this game.
             if (windowGame && code !== 0 && Date.now() - startedAt < 60000 && game?.sessionId === windowGame.sessionId) {
@@ -1718,8 +2101,7 @@ function install() {
         if (!title || await windowOpen(title).catch(() => true) || gsr !== child) return;
         log(`${g.categoryName}'s window closed; waiting for it to open again`);
         windowOpenIn = null;
-        stopGsr();
-        startGsr();
+        restartGsr();
     }
     /** Whether KWin has a window titled like `title` (its window search, given nothing to search for, lists them all) */
     async function windowOpen(title) {
@@ -1737,8 +2119,7 @@ function install() {
         pickedWindow = null;
         question = null;
         log(`picking ${game.categoryName}'s window again`);
-        stopGsr();
-        startGsr();
+        restartGsr();
     }
 
     // Started with no_new_privs (by Electron's app.relaunch(), which loader.js replaces, or by a sandboxing launcher),
@@ -1769,7 +2150,20 @@ function install() {
 
     /** Resolves when the recorder that was stopped last has exited */
     let stopping = null;
+    /** Stops gpu-screen-recorder; an active long recording is saved first, then it is stopped */
     function stopGsr() {
+        if (activeSession || startingSession) {
+            if (sessionEnding) return;
+            sessionEnding = stopSession("recorder-stopped").catch(sessionFailed).finally(() => {
+                sessionEnding = null;
+                stopGsrNow();
+            });
+            return;
+        }
+        stopGsrNow();
+    }
+    function stopGsrNow() {
+        overlayController.stop();
         const child = gsr;
         gsr = null;
         gsrRunning = "";
@@ -1789,23 +2183,7 @@ function install() {
     }
 
     /** Asks gpu-screen-recorder to save the last `seconds`; resolves with the saved file */
-    const saveReplay = seconds => new Promise((resolve, reject) => {
-        if (!gsr) return reject(new Error("not recording"));
-        const sock = net.createConnection(ipcSocket);
-        let buf = "";
-        sock.setTimeout(60000, () => { sock.destroy(); reject(new Error("gpu-screen-recorder did not answer")); });
-        sock.on("connect", () => sock.write(JSON.stringify({ id: 1, name: "save-replay", data: { seconds } }) + "\n"));
-        sock.on("data", d => {
-            buf += d;
-            if (!buf.includes("\n")) return;
-            sock.end();
-            try {
-                const r = JSON.parse(buf.split("\n")[0]);
-                r.result === "ok" ? resolve(r.data) : reject(new Error(r.data || "save failed"));
-            } catch (e) { reject(e); }
-        });
-        sock.on("error", reject);
-    });
+    const saveReplay = seconds => gsrRequest("save-replay", { seconds }, { timeoutMs: 60000 });
 
     /** One of Medal's settings, as its settings pages have it */
     const setting = async key => {
@@ -2036,15 +2414,20 @@ function install() {
         });
     }
 
-    // Clip hotkeys. On Wayland they go through the desktop's GlobalShortcuts portal (portal.js), one shortcut per
-    // hotkey with its keys in its id, so the desktop (KDE Plasma's System Settings too) follows changes made in Medal.
-    // Elsewhere, or with no portal, they're Electron's. Each change is a round trip to the desktop, so they're only
-    // bound again when Medal's clip hotkeys change.
-    let shortcutPortal = null, portalClips = new Map();
+    // Clip and long recording hotkeys. On Wayland they go through the desktop's GlobalShortcuts portal (portal.js),
+    // one shortcut per hotkey with its keys in its id, so the desktop (KDE Plasma's System Settings too) follows changes
+    // made in Medal. Elsewhere, or with no portal, they're Electron's. Each change is a round trip to the desktop, so
+    // they're only bound again when Medal's hotkeys change.
+    let shortcutPortal = null, portalHotkeys = new Map();
     function getPortal() {
         if (!wayland) return Promise.resolve(null);
         shortcutPortal ??= portal.globalShortcuts({
-            onActivated: id => portalClips.has(id) && clip(portalClips.get(id)).catch(clipFailed),
+            onActivated: id => {
+                const h = portalHotkeys.get(id);
+                if (!h) return;
+                if (h.kind === "session") toggleSession("Hotkey").catch(sessionFailed);
+                else clip(h.seconds).catch(clipFailed);
+            },
             log: warn,
         }).catch(e => {
             warn(`no GlobalShortcuts portal (${e.message}); using Electron's global shortcuts`);
@@ -2055,9 +2438,11 @@ function install() {
 
     let registered = "";
     function registerHotkeys() {
-        const wanted = !recording() || capturing ? [] : hotkeys(medal)
+        const clips = hotkeys(medal)
             .filter(h => clipLength(h.action) !== null && (!h.device || h.device === "keyboard"))
-            .map(h => ({ inputs: h.inputs, seconds: clipLength(h.action) }));
+            .map(h => ({ kind: "clip", inputs: h.inputs, seconds: clipLength(h.action) }));
+        const sessions = session.sessionHotkeys(medal).map(h => ({ kind: "session", inputs: h.inputs }));
+        const wanted = !recording() || capturing ? [] : [...clips, ...sessions];
         const key = JSON.stringify(wanted);
         if (key === registered) return;
         registered = key;
@@ -2065,32 +2450,39 @@ function install() {
     }
 
     function bindPortal(p, wanted) {
-        const list = [];
-        const clips = new Map();
-        for (const { inputs, seconds } of wanted) {
-            const trigger = portal.xdgTrigger(inputs);
-            if (!trigger) { warn(`can't use the hotkey "${inputs}" on Linux`); continue; }
-            const id = portal.shortcutId(`clip-${seconds}`, inputs);
-            if (clips.has(id)) continue;
-            clips.set(id, seconds);
-            list.push({ id, trigger, description: `Save a ${seconds} s clip (${inputs})` });
+        const list = [], bound = new Map();
+        for (const w of wanted) {
+            const trigger = portal.xdgTrigger(w.inputs);
+            if (!trigger) { warn(`can't use the hotkey "${w.inputs}" on Linux`); continue; }
+            const id = w.kind === "session" ? portal.shortcutId("session", w.inputs) : portal.shortcutId(`clip-${w.seconds}`, w.inputs);
+            if (bound.has(id)) continue;
+            bound.set(id, w);
+            list.push({ id, trigger, description: w.kind === "session"
+                ? `Start/stop long recording (${w.inputs})` : `Save a ${w.seconds} s clip (${w.inputs})` });
         }
-        portalClips = clips;
-        p.bind(list, { component: APP_ID }).then(bound => {
-            for (const b of bound) log(`clip hotkey ${b.trigger || "(none; set it in the desktop's settings)"} saves ${clips.get(b.id)} s`);
-        }, e => warn("could not bind the clip hotkeys:", e.message));
+        portalHotkeys = bound;
+        p.bind(list, { component: APP_ID }).then(boundList => {
+            for (const b of boundList) {
+                const w = bound.get(b.id), trigger = b.trigger || "(none; set it in the desktop's settings)";
+                if (!w) continue;
+                log(w.kind === "session" ? `long recording hotkey ${trigger} starts/stops long recordings`
+                    : `clip hotkey ${trigger} saves ${w.seconds} s`);
+            }
+        }, e => warn("could not bind the hotkeys:", e.message));
     }
 
     function bindElectron(wanted) {
         for (const a of shortcuts) globalShortcut.unregister(a);
         shortcuts = [];
-        for (const { inputs, seconds } of wanted) {
-            const acc = accelerator(inputs);
-            if (!acc) { warn(`can't use the hotkey "${inputs}" on Linux`); continue; }
+        for (const w of wanted) {
+            const acc = accelerator(w.inputs);
+            if (!acc) { warn(`can't use the hotkey "${w.inputs}" on Linux`); continue; }
             if (shortcuts.includes(acc)) continue;
-            const ok = globalShortcut.register(acc, () => clip(seconds).catch(clipFailed));
+            const ok = globalShortcut.register(acc, w.kind === "session"
+                ? () => toggleSession("Hotkey").catch(sessionFailed) : () => clip(w.seconds).catch(clipFailed));
             if (ok) shortcuts.push(acc);
-            log(ok ? `clip hotkey ${acc} saves ${seconds} s` : `could not register the hotkey ${acc}; is another app using it?`);
+            log(ok ? (w.kind === "session" ? `long recording hotkey ${acc} starts/stops long recordings`
+                : `clip hotkey ${acc} saves ${w.seconds} s`) : `could not register the hotkey ${acc}; is another app using it?`);
         }
     }
     const whenReady = fn => app.isReady() ? fn() : app.once("ready", fn);
@@ -2169,7 +2561,24 @@ function install() {
         startGsr();
         return { ...(devices ?? audioDevices("")), values: audioOptions(options, devices) };
     }
+    // the Input overlay section's settings, saved in recorder.json and rendered by overlay.js
+    async function overlaySettingsResponse() {
+        overlayController.setOptions(options);
+        return overlay.overlaySettings(overlayController);
+    }
+    async function setOverlayOption({ key, value } = {}) {
+        const update = overlay.overlaySetting(key, value);
+        if (!update) return null;
+        if (key === "enabled" && value === true) overlayPluginFailed = false;
+        saveOptions({ ...options, ...update });
+        overlayController.setOptions(options);
+        if (key === "enabled" && !options.overlayEnabled) overlayController.disable();
+        log(`overlay: ${key}=${JSON.stringify(value)}`);
+        startGsr();
+        return overlaySettingsResponse();
+    }
     const optionValues = () => ({ ...gsrOptions(options, fields), recordDesktop: recordDesktop(), gameOnly: gameOnly(), gameOnlyAvailable: wayland,
+        fullSession: medal.FullSessionMode === true, sessionActive: !!activeSession,
         playing: game?.categoryName ?? null, playingIcon: game ? gameIcon(game.categoryId) : null,
         gameWindow: pickedWindow && game && pickedWindow.sessionId === game.sessionId ? { game: pickedWindow.game, title: pickedWindow.title } : null });
     async function recorderOptions() {
@@ -2188,7 +2597,21 @@ function install() {
             windowDeclined = null;
             pickedWindow = null;
             log("forgot the games' windows");
-            if (game && gameOnly()) { stopGsr(); startGsr(); }
+            if (game && gameOnly()) restartGsr();
+            return recorderOptions();
+        }
+        if (key === "fullSession") {
+            if (typeof value !== "boolean") return null;
+            const update = ipcMain._invokeHandlers?.get("setting:updateBulk");
+            if (update) await update({}, { FullSessionMode: value }).catch(e => warn("could not set FullSessionMode:", e.message));
+            const was = lastFullSession;
+            medal.FullSessionMode = value;
+            const cfg = session.sessionConfig(medal);
+            lastFullSession = cfg.fullSession;
+            log(`Automatically record game sessions: ${value ? "on" : "off"}`);
+            if (!value && activeSession?.auto) stopSession("automatic-stopped").catch(sessionFailed);
+            startGsr();
+            if (value && was !== true) maybeAutoSession().catch(sessionFailed);
             return recorderOptions();
         }
         if (key === "recordDesktop") {
@@ -2372,6 +2795,8 @@ function install() {
         }
         if (game) {
             const ended = game;
+            if ((activeSession && activeSession.gameSessionId === ended.sessionId) || activeSession?.auto)
+                await stopSession("game-ended").catch(sessionFailed);
             game = null;
             log(`game ended: ${ended.categoryName}`);
             startGsr(); // stops it, or goes back to the monitor
@@ -2391,6 +2816,7 @@ function install() {
             await call("gameStarted", { categoryId, categoryName }).catch(e => warn("gameStarted:", e.message));
             if (game.known === "roblox") await checkRoblox(true);
             else await call("gameState", { sessionId: game.sessionId, contexts: gameContexts() }).catch(e => warn("gameState:", e.message));
+            maybeAutoSession().catch(sessionFailed);
             return;
         }
     }
@@ -2489,9 +2915,18 @@ function install() {
     }
 
     function onSettings(params) {
+        const was = { full: lastFullSession, screen: lastScreenCapture };
         applySettings(medal, Array.isArray(params) ? params : params?.settings);
+        const cfg = session.sessionConfig(medal);
+        lastFullSession = cfg.fullSession;
+        lastScreenCapture = cfg.screenCapture;
         startGsr();
         whenReady(registerHotkeys);
+        if (!recording()) return;
+        if (activeSession?.auto && !cfg.fullSession) stopSession("automatic-stopped").catch(sessionFailed);
+        if (activeSession?.source === "screen-recording" && !cfg.screenCapture) stopSession("screen-recording-stopped").catch(sessionFailed);
+        if (cfg.screenCapture && was.screen !== true) screenCaptureSession().catch(sessionFailed);
+        if (cfg.fullSession && was.full !== true) maybeAutoSession().catch(sessionFailed);
     }
 
     // Medal's requests and notifications. Requests are answered with the value itself; undefined = not supported.
@@ -2511,6 +2946,8 @@ function install() {
             case "linuxSetRecorderOption": return setRecorderOption(params);
             case "linuxAudioOptions": return audioSettings();
             case "linuxSetAudioOption": return setAudioOption(params);
+            case "linuxOverlayOptions": return overlaySettingsResponse();
+            case "linuxSetOverlayOption": return setOverlayOption(params);
             case "linuxGameDetection": return detectionState();
             case "linuxRunningPrograms": return runningPrograms();
             case "linuxAddGameProgram": return addGameProgram(params);
@@ -2521,6 +2958,8 @@ function install() {
     function connect(rec) {
         recorder = rec;
         if (ws) return;
+        lastFullSession = null;
+        lastScreenCapture = null;
         rec.stateMachine.status = "running";
         const socket = ws = new WebSocket(`ws://127.0.0.1:${rec.port}`);
         socket.onopen = async () => {
@@ -2568,11 +3007,25 @@ function install() {
     }
 
     globalThis[HOOK] = { start: connect };
-    app.on("will-quit", stopGsr);
+    let quittingAfterSession = false;
+    app.on("will-quit", event => {
+        if ((activeSession || startingSession) && !quittingAfterSession) {
+            event.preventDefault();
+            quittingAfterSession = true;
+            endSessionThen("quit", () => { stopGsrNow(); app.quit(); });
+            return;
+        }
+        stopGsrNow();
+        overlayController.destroy();
+    });
 }
 
 module.exports = {
     HOOK, PATCHES, kdeRestoreWindows, similarTitle, recorderModesPage, importAlias, exportNames, windowQuestionDialog, hideIds, barePage, recordingPage, RECORDING_PAGES, searchResults, searchList, searchEntries, SEARCH_ROWS, recorderGamesPage, programName, flatpakApp, programWords, programGames, pickablePrograms, robloxPlace, robloxPlayerLog, macApp, KNOWN_GAMES, winePath, gameFolderNames, sameGame, wineGames, libraryTitles, libraryInstalls, bottlesPrograms, WINE_HELPERS, monitorField, MOVED_REDIRECT, QUALITY_PRESETS, clipSizes, editorBitrates, recorderMonitorPage, loadOptions, DESKTOP_OFF_NOTE, statusMenu, otherRecorders, startedRecorders, otherRecordersText, exposeGameLookup, robloxSubgame, vdfValues, steamAppId, UI_PATCHES, GSR_FIELDS, patchRecorder, qualityPage, applySettings, hotkeys, clipLength, accelerator,
     keyName, heldModifiers, gsrOptions, gsrArgs, audioDevices, audioOptions, audioTracks, titleTracksArgs, rebuildHeaderArgs, rebuiltAvcc, headerMismatch, mp4Avcc, avccSets, packetSets, TRACK_TITLES, audioPage, monitors, activeDisplays, captureTarget, medalResolution, medalDefaults,
     medalCodecs, install,
+    overlayOptions: overlay.overlayOptions, overlaySetting: overlay.overlaySetting, overlayPressed: overlay.overlayPressed,
+    extractOverlaySvgs: overlay.extractOverlaySvgs, OVERLAY_LAYOUTS: overlay.OVERLAY_LAYOUTS, OVERLAY_POSITIONS: overlay.OVERLAY_POSITIONS,
+    OVERLAY_SIZES: overlay.OVERLAY_SIZES, overlay,
+    exportHelpTooltip, session,
 };
