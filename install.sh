@@ -25,7 +25,7 @@ MEDALMOD_REPO=${MEDALMOD_REPO:-Dave-Swagten/MedalMod}
 REPO=${MEDALTV_REPO:-Dave-Swagten/Medaltv-Linux}
 APPROVED=https://raw.githubusercontent.com/$REPO/medal-approved/approved.json
 # the Linux parts, which the launcher's copy of this installer keeps (and updates)
-FILES="install.sh medalpkg.py loader.js recorder.js portal.js logs.py overlay.js overlay-input.js overlay-plugin.c overlay-plugin-x86_64.so"
+FILES="install.sh medalpkg.py loader.js recorder.js portal.js logs.py session-recording.js overlay.js overlay-input.js overlay-plugin.c overlay-plugin-x86_64.so"
 MEDALMOD_ASSET=medalmod-dist.zip
 
 DATA=${XDG_DATA_HOME:-$HOME/.local/share}/medaltv-linux
@@ -394,6 +394,7 @@ cp "$here/recorder.js" "$new/resources/app/recorder.js"
 cp "$here/portal.js" "$new/resources/app/portal.js"
 cp "$here/overlay.js" "$new/resources/app/overlay.js"
 cp "$here/overlay-input.js" "$new/resources/app/overlay-input.js"
+cp "$here/session-recording.js" "$new/resources/app/session-recording.js"
 echo '{"name":"Medal","productName":"Medal","main":"index.js"}' > "$new/resources/app/package.json"
 # gpu-screen-recorder plugin for the recording overlay: build from source with cc, else take the shipped x86_64 build
 plugin_out=$new/resources/app/overlay-plugin.so

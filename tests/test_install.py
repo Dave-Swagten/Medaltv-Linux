@@ -14,7 +14,7 @@ import urllib.parse
 import zipfile
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-FILES = "install.sh medalpkg.py loader.js recorder.js portal.js logs.py overlay.js overlay-input.js overlay-plugin.c overlay-plugin-x86_64.so".split()
+FILES = "install.sh medalpkg.py loader.js recorder.js portal.js logs.py session-recording.js overlay.js overlay-input.js overlay-plugin.c overlay-plugin-x86_64.so".split()
 FEED = "https://cdn.medal.tv/production/electron"
 APPROVED = "https://raw.githubusercontent.com/Dave-Swagten/Medaltv-Linux/medal-approved/approved.json"
 OLD, MID, NEW = "2651.1.1", "2652.1.1", "2653.1.1"
@@ -137,7 +137,7 @@ class Install(unittest.TestCase):
         self.assertEqual(self.read("installed").split()[0], MID)
         self.assertIn(f"Medal {NEW} is out; staying on {MID} until it's checked", out)
         self.assertNotIn("Allow Medal to read input devices", out, "updates never prompt for input permission")
-        for f in ("overlay.js", "overlay-input.js", "overlay-plugin.so"):
+        for f in ("session-recording.js", "overlay.js", "overlay-input.js", "overlay-plugin.so"):
             path = f"{self.data}/app/resources/app/{f}"
             self.assertTrue(os.path.isfile(path), f"{f} is installed")
         with open(f"{self.data}/app/resources/app/overlay-plugin.so", "rb") as f:

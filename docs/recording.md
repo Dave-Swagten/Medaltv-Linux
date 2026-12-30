@@ -83,6 +83,24 @@ A card per monitor with a live preview; the first monitor is recorded if you don
 recorded, this is the **Game window** instead: a card with the game and the window Medal records, and *Pick again* and
 *Forget all*.
 
+### Long recording
+
+Long recordings (Medal's **Full Session** recordings) are saved in your Medal library as sessions: press the
+**Start/stop long recording** hotkey (set under Hotkeys, `ALT + F7` by default) or turn on **Automatically record
+game sessions** under Recorder Settings. Clips keep working while a long recording is running, and Medal's top bar
+shows its timer and **Now Recording** state. A session starts under the game you are playing, or under Screen
+Recording when no game is detected, and appears in the library's Sessions view (and under the game). Like clips, its
+H.264 header and audio track titles are fixed for Medal's editor when it is saved.
+
+- **Automatically record game sessions** turns Medal's FullSessionMode on: a long recording starts when Medal detects
+  a game and stops (and is saved) when the game ends. Turning it off while one is recording saves it.
+- **How much to record** uses Medal's own controls: **Limit by Time** (hours) or **No Limit**. On Linux with
+  gpu-screen-recorder's continuous recording, reaching a time limit saves the long recording and stops it; it doesn't
+  overwrite older footage on the fly like Medal's Windows recorder does.
+- Medal's desktop **Screen Recording** toggle (`ScreenCaptureEnabled`) starts and stops a long recording too.
+- Sound Alerts › **Session Started & Stopped** plays Medal's clip sound when a long recording starts and stops
+  (when Sound Alerts and that switch are on).
+
 ### Game detection
 
 The game you're playing, and the programs you added. See [How your game is found](#how-your-game-is-found).
@@ -132,7 +150,8 @@ section.
 ## Other settings pages
 
 - **Sound Alerts**: the clip sound: on or off, which one, a custom file, volume. "Default" comes with Medal's Windows
-  recorder, so `install.sh` takes just that sound from it, from Medal's servers.
+  recorder, so `install.sh` takes just that sound from it, from Medal's servers. Long recording start/stop uses the
+  same sound via **Session Started & Stopped**.
 - **Advanced**: Recording Buffer (memory or disk), Framerate Mode (VFR or CFR) and Show Mouse Cursor.
 - **Linux OS Settings** (Medal's Windows OS Settings): Automatic Startup adds Medal to your desktop's autostart
   (`~/.config/autostart`); Automatically Focus Medal and Quit on Close work as on Windows.
@@ -149,13 +168,13 @@ What the Linux recorder can't do is hidden, so it doesn't look like it works. Yo
 
 - **Pages**: Screen Recording (its monitor picker is on Linux Recording), Medal's Windows Video Overlays page (the
   Linux input overlay is on Linux Recording instead), Auto Clipping, Custom Game Settings and Overlay
-- **Hotkeys**: long recordings, bookmarks and screenshots, and Voice Clipping
-- **Top bar**: the Long Recording and Auto Clip buttons, and Windows' game and desktop capture picker
+- **Hotkeys**: bookmarks and screenshots, and Voice Clipping
+- **Top bar**: the Auto Clip button, and Windows' game and desktop capture picker
 - **Recorder settings**: game switching and Medal's own game detection options
 - **Windows' own options**: Game Mode, administrator and GPU scheduling
 - **On the Advanced page**: Windows' capture modes (advanced, experimental and forced window capture, HDR
   compatibility), Video Aspect Ratio, Name Clips After Game Events and SDK Mode
-- **Sounds** for things that never happen
+- **Sounds** for things that never happen (bookmark/screenshot saved, auto clipping)
 
 ## Clips from other recorders
 

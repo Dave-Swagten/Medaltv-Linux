@@ -45,8 +45,9 @@ test("the patches match Medal's code", { skip: !asar || !existsSync(asar) }, () 
             try { execFileSync(process.execPath, ["--check", tmp]); } finally { require("node:fs").rmSync(tmp); }
         }
     }
-    const modes = r.UI_PATCHES["chunks/renderer-help-tooltip.js"][0];
-    assert.ok(read("chunks/renderer-help-tooltip.js").replace(modes[1], modes[2]).includes("!1&&(0,"));
+    const helpTooltip = read("chunks/renderer-help-tooltip.js");
+    assert.match(r.exportHelpTooltip(helpTooltip), /export\{\w+ as t,\w+ as u\}/);
+    assert.ok(r.exportHelpTooltip(helpTooltip).match(/export\{\w+ as t,(\w+) as u\}/)[1] && helpTooltip.includes(".FULL_SESSION&&"));
     const quality = r.qualityPage(read("chunks/renderer-Quality.js"));
     assert.ok(quality.includes("(__medalLinuxGsr,{})"));
     // gpu-screen-recorder's presets instead of Medal's, with Medal's resolution, FPS and bitrate fields
@@ -74,6 +75,7 @@ test("the patches match Medal's code", { skip: !asar || !existsSync(asar) }, () 
     assert.ok(audioOut.includes("(__medalLinuxOverlay,{})"));
     assert.match(audioOut, /var __medalLinuxOverlay=.*linuxOverlayOptions/);
     assert.match(audioOut, /id:"linux-overlay-enabled".*"Input overlay"/);
+    assert.match(audioOut, /children:o\.permission\.message\}\),\(0,\w+\.jsx\)\("span",\{className:"whitespace-pre-wrap/);
     // the Recording page: every patch of each file, in order, still leaves the parts it needs
     const all = file => r.UI_PATCHES[file].reduce((code, [, find, replace]) => typeof find === "function" ? find(code) : code.replace(find, replace), read(file));
     const hotkeys = all("chunks/renderer-CaptureHotkeys.js");
@@ -668,6 +670,7 @@ test("Recording Mode: Medal's radio cards for the desktop, only the game, or off
     const has = file => file.includes("RadioItem") ? "export{m as t};" : modes;
     const out = r.recorderModesPage(code, has);
     assert.ok(out.startsWith('import{_c as __mlFieldset}from"../renderer.min.js";import{t as __mlRadio}from"./renderer-SettingRadioItem.js";'));
+    assert.ok(out.includes('import{t as ie,u as __mlCaptureLimit}from"./renderer-help-tooltip.js";'));
     assert.ok(out.includes('children:(0,e.jsx)(__medalLinuxModes,{})})'));
     // Medal's useSetting is called outside the component, whose own variables could have the same short name
     assert.ok(out.includes('var __medalLinuxRecording=()=>u(R.RecordingEnabled);'));
@@ -676,6 +679,10 @@ test("Recording Mode: Medal's radio cards for the desktop, only the game, or off
     assert.ok(out.includes('value:"GAME",label:game?"Only record the game":"Only while playing"'));
     assert.ok(out.includes('value:"OFF",label:"Recording off"'));
     assert.ok(out.includes(JSON.stringify(r.DESKTOP_OFF_NOTE)));
+    // long recordings: Medal's FullSessionMode switch and its own "How much to record" controls
+    assert.ok(out.includes('id:"linux-full-session"') && out.includes('children:"Automatically record game sessions"'));
+    assert.ok(out.includes('setSession=v=>{setO({...o,values:{...o.values,fullSession:v}});MedalIPC.sendRecorderWSRequest("linuxSetRecorderOption",{key:"fullSession",value:v})'));
+    assert.ok(out.includes('(0,e.jsx)(__mlCaptureLimit,{})'));
     // the Monitor section goes after it; for the game's window, a Game window card with Medal's buttons
     const monitor = r.recorderMonitorPage(out);
     assert.ok(monitor.endsWith("(0,e.jsx)(xe,{}),(0,e.jsx)(__medalLinuxMonitorSection,{})]});export{k};"));
